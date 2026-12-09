@@ -1,0 +1,310 @@
+# graft-lang plan
+
+This file holds the rulings, the reading of the no-runtime-error rule on the
+tcc-wasm kit, the codebase database, the type formers, the models, readings
+M1 to M7, the base signature, the targets, the agent surface, the slices and
+the open questions. `design/DESIGN.md` is the only source of the rulings.
+Each row or section marked "draft" or "reading" is a hypothesis until an S1
+ruling.
+
+## 1. Rulings
+
+- R1 (no runtime error or trap). "First, nothing that can cause a runtime
+  error (or trap) is allowed to typecheck." (`design/DESIGN.md`, section 1.)
+- H1 (host). TinyCC. PIN: `tcc 0.9.28rc 2026-09-04 mob@0fb54300`. Kit:
+  `lang-template` `hosts/tcc-wasm` at `5265a2a` (precedent: `notary-lang`,
+  `errand-lang`). (`design/DESIGN.md`, section 1.)
+- T1 (run targets). Wasm module, JS ES module and JSON transaction. Not
+  selected: Native C99 unit. (`design/DESIGN.md`, section 5.)
+- T2 (proof forms). RISC-V zkVM ELF and EVM bytecode. Not selected: Lean 4
+  export. (`design/DESIGN.md`, section 5.)
+- R2 (type formers). Only cell monads and their duals, as cubical type
+  theory represents them computationally. (`design/DESIGN.md`, section 1.)
+- R3 (base types and operations). Only the minimum needed to implement the
+  denotational design of a codebase rewriting system (`embed`, `sim`,
+  `retrieve`, `apply` as `hcomp`, `rewrite`, `mu`). (`design/DESIGN.md`,
+  sections 1 and 2.)
+- R4 (models). One embedding model and one fast apply model, each at most
+  3 GB on disk. (`design/DESIGN.md`, section 1.)
+- R5 (codebase database). A codebase is a single-file database of typed,
+  resolved, checked definitions keyed by syntax tree hash. Each reference
+  is replaced by its target hash, and each inferred type is stored. Names
+  are metadata: a namespace maps names to hashes. Text files are an input
+  format and an export view. A change is an atomic transaction: same type
+  rehashes dependents and runs affected tests, contracts and proofs before
+  commit; new type waits until each affected dependent updates and checks;
+  a failed transaction names the definition, contract or type constraint at
+  fault. Agents query callers, types, dependents and signature matches.
+  (`design/DESIGN.md`, section 3.)
+- A1 (agent surface). The agent criteria of `design/DESIGN.md` section 4
+  are deliverables. Section 9 places each one.
+- Name. `graft-lang`. Repository `MavenRain/graft-lang`, private at first.
+  (`design/DESIGN.md`, section 5.)
+
+## 2. The reading of R1 on the tcc-wasm kit (draft)
+
+Draft for an S1 ruling. The `tcc-wasm` seed kit traps today on ten paths
+(T-1 to T-10). S2 removes all ten paths so that no Wasm trap opcode remains.
+An opcode scan of the Wasm code section gates each built module.
+
+| # | Kit trap path | Source site | Removal (draft) |
+|---|---|---|---|
+| T-1 | Overflow in `natAdd` and `natMul` (`2^64 - 1`) | `src/front/eval.c`, `src/front/lower.c`, `src/wasm.c` | Replace trapping overflow with bounded or proven no-overflow arithmetic or saturating fixed-width words (ruled in S1/S2). |
+| T-2 | Lazy trap flags on values, heap blocks and proofs | `src/ir.h`, `src/front/lower.c`, `test/ir/proof-trap.lang` | Delete the trap flag lane once no operation can set a trap flag. |
+| T-3 | Entry strict trap `IR_STMT_TRAP` (`unreachable`, `0x00`) | `src/ir.h`, `src/front/lower.c`, `src/wasm.c` | Delete `IR_STMT_TRAP` and all `unreachable` emission. |
+| T-4 | Heap OOM in `part_alloc` (`memory.grow`, `0x40`, then `unreachable`) | `src/wasm.c` (`WASM_MAX_PAGES = 16384`) | Prove a static heap bound in the checker; allocate a fixed memory size and drop `memory.grow`. |
+| T-5 | Entry `Flag` argument decode (`flag_guard` -> `unreachable`) | `src/wasm.c` (`i64.gt_u 1`) | Use a total ABI decode (canonical mask or typed sum) with no `unreachable`. |
+| T-6 | `IR_STMT_SWITCH` / `br_table` (`0x0E`) out-of-range `unreachable` | `src/wasm.c` | Tags are exhaustive by typing; route the default label to a valid arm and drop `unreachable`. |
+| T-7 | Trailing filler `unreachable` in `part_entry` | `src/wasm.c` | Emit structured total returns on every path; drop the filler `unreachable`. |
+| T-8 | Guarded `i64.div_u` (`0x80`) in `IR_OP_MUL_CARRY` | `src/wasm.c` | Drop `IR_OP_MUL_CARRY` and emit no Wasm div or rem opcodes (`0x7f` to `0x82`). |
+| T-9 | Call stack depth and memory load/store bounds | `src/wasm.c` (`WASM_DEPTH_MAX = 2000`; no `call_indirect`) | Keep direct leaf calls only; prove every offset inside the static heap size. |
+| T-10 | Evaluator `trap` result (`CORE_TRAP`, `VAL_TRAP`, `EVAL_OVERFLOW`) | `src/front/core.h`, `src/front/eval.c`, `src/front/check.c` | Delete `VAL_TRAP` and `CORE_TRAP`; every checked term reduces to a value. |
+
+R1 also applies to each new target and each new base operation (draft for an
+S1 ruling):
+
+| # | Runtime error class | Removal (draft) |
+|---|---|---|
+| E-1 | A thrown exception in the JS ES module | Emit `BigInt` words with no `throw` and no unguarded `JSON.parse`. A scan for `throw` is a gate row. |
+| E-2 | A malformed or partial JSON transaction | Validate the document with a total parser; apply in one database transaction or roll back with a typed fault. |
+| E-3 | Database I/O failure (disk full, lock, corrupt file) | Each database call returns a typed sum (`Ok`, `Busy`, `Full`, `Corrupt`). The checker refuses a match that omits an arm. |
+| E-4 | Model absence, transport failure or invalid apply output | Under M1, `embed` reads stored vectors and makes no run-time model call. Under M2 and M7, transport errors are values and a bad candidate falls back to the deterministic splice filler. |
+| E-5 | Floating-point NaN, infinity or target rounding drift in `Vec` and `sim` | Under M3, `Vec` uses 768 signed 16-bit fixed-point integers and `sim` uses exact 64-bit integer dot product. No target uses floating point. |
+| E-6 | A trap in the RISC-V zkVM guest | Lower from the same no-trap IR with no trapping div/rem and only the pinned zkVM I/O `ecall` syscalls. |
+| E-7 | Out-of-gas or invalid-opcode trap in EVM bytecode | Fixed-size anchor storage slots, static gas bound and total ABI error return data (`tcc-evm-anchor` precedent). |
+| E-8 | Out of memory or divergence | Structural recursion only; static bounds on `top_k` (Q-S1-5), model disk sizes (at most 3 GB each) and host memory buffers. |
+
+## 3. The codebase database (R5, draft)
+
+Draft for an S1 ruling (engine ruled in Q-S1-6). The codebase is one SQLite
+file (`graft.db`), built from the SQLite amalgamation (`3.54.1`) with TinyCC
+and `-DSQLITE_DISABLE_INTRINSIC` (precedent: `notary-lang` and
+`trustee-lang` `docs/PLAN.md` section 3). Every open checks
+`PRAGMA user_version = 1`, enables `PRAGMA foreign_keys = ON` and sets a
+`1000 ms` busy timeout (`Busy` fault).
+
+| Table | Rows |
+|---|---|
+| `defs` | `hash` (key), `kind` (`term`, `type`, `test`, `contract`, `proof`, `equiv`), canonical syntax tree, resolved type hash |
+| `refs` | `from_hash`, `to_hash`: one row for each reference |
+| `names` | `namespace`, `name`, `hash`: mutable mapping of names to hashes |
+| `checks` | `hash`, `checker_hash`, `kind` (`typed`, `test`, `contract`, `law`), verdict, cost |
+| `vectors` | `def_hash`, `model_hash`, `vec` (1536-byte blob: 768 signed 16-bit fixed-point components; draft for M1) |
+| `txlog` | one row for each commit: repointed names, new hashes, codebase root hash, counts |
+
+- Storing `checker_hash` in `checks` keeps cached check verdicts valid until
+  the checker itself changes (`notary-lang` and `trustee-lang` precedent).
+- The hash input is the canonical syntax tree (`langc fmt` normal form) with
+  each reference replaced by its target hash and each inferred type stored.
+- `langc add FILE` parses, checks, stores vectors (M1) and inserts in one
+  transaction (`BEGIN IMMEDIATE` to `COMMIT`). On failure it runs `ROLLBACK`
+  and emits one concise JSON fault naming the hash, name and constraint.
+- Same type: transitive dependents get new rows with new hashes and stored
+  types; only affected tests, contracts and proofs run again.
+- New type: the commit refuses until the same transaction updates and checks
+  each affected dependent.
+- `langc export DIR` writes one text view per namespace. `langc add` reads
+  the exported view back to the exact same hashes (a gate row).
+- Agent queries: `name`, `hash`, `refs`, `callers`, `dependents`, `type`,
+  `find-by-signature`, `history` (one JSON object per line).
+
+## 4. The type formers (R2, draft)
+
+Draft for an S1 ruling. The cell monad and cocell reading of `notary-lang`
+and `trustee-lang` `docs/PLAN.md` section 4 carries over:
+
+- Cell monads follow the `restrict-lang` reading (row CM): a `family` with a
+  type parameter where the parameter is the one field of one generator, and
+  each other field is closed base data, the family at its own parameters, or
+  a path in it; anything else refuses with `REFUSE_CELL`.
+- Duals are the cofree forms (cocells) with guarded observation.
+- Cubical type theory provides the locally cartesian closed structure (`Pi`,
+  `Sigma`, interval `I`, face formulas `F`, `Partial`, `Path`, `PathP`,
+  `hcomp`, `hfill`, `transp`, `Glue`), and finitary signatures have finitely
+  many generators of finite arity.
+- S2 ports the Cubical TT kernel (`notary-lang` S2 / `rampart-lang`
+  precedent) to the `tcc-wasm` kit.
+- `List` and `Nat` come from R2 (cell monads), not from the R3 base
+  signature.
+- Domain cell reading (draft): `Code` is a quotient cell monad whose path
+  constructors witness registered refactoring equivalences (M1, L5);
+  `Codebase` carries cubical structure so rewrites are paths and multi-site
+  coherent rewrites are higher cubes.
+
+## 5. The models (R4, draft selection)
+
+Draft selection by the assistant (the USER said "Choose"). Licenses and
+model card prompt text are not verified yet (Q-S1-10).
+
+| Role | Model | Ollama tag | On disk (`ollama list`, 2026-12-08) |
+|---|---|---|---|
+| embed | CodeRankEmbed (nomic-ai, 137M parameters, 768 dimensions) | `hf.co/brandtcormorant/CodeRankEmbed-Q8_0-GGUF:Q8_0` | 146 MB |
+| apply | FastApply-1.5B-v1.0 (Kortix, qwen2 architecture) | `hf.co/Kortix/FastApply-1.5B-v1.0_GGUF:Q8_0` | 1.6 GB |
+
+- Both files are below 3,000,000,000 bytes (decimal 3 GB, `notary-lang`
+  precedent).
+- CodeRankEmbed is a code retrieval model, is installed locally, and is
+  already used by `ark.py` and `lean-ark-tcc` (a C/TinyCC port).
+- FastApply-1.5B-v1.0 is the USER recommendation.
+- Not verified: the exact licenses (recalled as MIT and Apache 2.0) and the
+  prompt text from each model card. A Hugging Face fetch was denied on
+  2026-12-08. S1 resolves this in Q-S1-10.
+- Measured limits of FastApply-1.5B-v1.0 (`project-fastapply-diagnosis`, 47
+  calls): 3 calls were byte-exact, and an insert before an existing
+  declaration failed 21 of 21. Reading M2 makes these limits safe.
+
+## 6. Readings M1 to M7 (draft for S1 rulings)
+
+Each reading below is a draft hypothesis until S1 rules Q-S1-3.
+
+- M1 (draft): `embed` is a stored function. The transaction that adds a
+  definition also stores its vector under `(definition hash, model hash)`.
+  A program reads the stored vector. No model call occurs at run time, so
+  `embed` is total. Path preservation (L1) holds by construction: `Code` is
+  a quotient cell monad with path constructors for registered refactoring
+  equivalences, and the vector comes from the canonical representative of
+  the class (the `langc fmt` normal form).
+- M2 (draft): `apply` is `hcomp` with a checked filler. The model output is
+  only a candidate. `langc` checks the two boundary equations: on `phi` the
+  result equals the snippet; off `phi` the result equals the original. If
+  the candidate fails the check, or the model is absent, `langc` uses the
+  deterministic splice filler. Thus `apply` is total and the boundary laws
+  (L2) hold by construction. The model never decides a boundary.
+- M3 (draft): `Vec` and `Real` have no float. `Vec` is 768 signed 16-bit
+  fixed-point components (L2-normalized on the host). `sim` is the exact
+  64-bit integer dot product (bound `768 * 2^30`, below `2^40`). The order
+  for `top_k` is exact, and ties break by hash order. All five targets run
+  this without floating point (EVM and a zkVM have no float).
+- M4 (draft): `Codebase` is the codebase database (name to hash to
+  definition). `rewrite` is one atomic transaction. The JSON transaction
+  target (`--txn`) emits that transaction as one document.
+- M5 (draft): the frontier proposal (`Code -> Partial phi Code`) is an
+  input supplied by the calling agent. There is no third model.
+- M6 (draft): per-target split. Wasm and ES module take vectors and fill
+  candidates as inputs or host imports. The RISC-V zkVM guest runs hashing,
+  `top_k` over stored vectors and the boundary check, with model outputs as
+  witnesses. The EVM contract anchors root hashes and name repoints on chain
+  (`tcc-evm-anchor` kit precedent).
+- M7 (draft): host model transport uses HTTP to the local Ollama endpoint,
+  ported from the `errand-lang` S5 U8 net shims (`sh_getaddrinfo`,
+  `sh_socket`, `sh_connect`, `sh_getsockopt`, `sh_recv`, `sh_send` with
+  fault injection). A transport failure is a typed value: M2 falls back to
+  the splice filler, and M1 refuses the transaction with a diagnostic.
+
+## 7. The base signature (R3, draft)
+
+Draft for an S1 ruling. A type or operation stays only if `design/DESIGN.md`
+section 2 needs it. `List` and `Nat` come from R2, not from this table.
+
+| Group | Names | Notes (draft) |
+|---|---|---|
+| Base types | `Code`, `Codebase`, `Meaning`, `Vec`, `Real`, `Name` | `Code` and `Meaning` scope ruled in Q-S1-1; `Vec` and `Real` are fixed-point (M3) |
+| Cubical types | `I`, `F`, `Partial`, `Path` | Interval, face formulas (`phi` form ruled in Q-S1-2), partial elements, paths |
+| Semantics and retrieval | `mu`, `embed`, `sim`, `top_k`, `range`, `retrieve` | Stored `embed` (M1), exact integer `sim` (M3), static `k` bound (Q-S1-5) |
+| Cubical composition | `apply` (`hcomp`), `hfill`, `compPath`, `transp`, `Glue` | Checked filler with splice fallback for `apply` (M2) |
+| Transaction | `rewrite` | One atomic codebase transaction (M4) |
+
+Laws (draft, checked in S6):
+
+- L1: path preservation of `embed` (equivalent `Code` terms share one stored
+  vector via the canonical normal form).
+- L2: the two boundary equations of `apply` (equals the snippet on `phi`,
+  equals the original off `phi`).
+- L3: `mu . rewrite = rewrite_Meaning . mu` (type-class morphism law).
+- L4: a sequence of rewrites is `compPath`.
+- L5: a registered refactoring equivalence is a path (evidence ruled in
+  Q-S1-4).
+
+## 8. Targets (T1 and T2)
+
+The seed kit accepts `langc build PROG -o OUT [--runtime]` for Wasm only.
+Slices S7 to S9 add one CLI flag for each selected target below (draft CLI
+shape). Not selected: Native C99 unit, Lean 4 export.
+
+| Group | Target | CLI flag | Form (T1/T2 and M6 draft) | Gate row (draft) |
+|---|---|---|---|---|
+| T1 | Wasm module | `--wasm` | Kit Wasm writer with no trap opcodes; `embed` and `apply` are inputs or host imports; runs in Cloudflare Workers behind x402 | No-trap opcode scan; differential grid, 0 mismatches |
+| T1 | JS ES module | `--esm` | Port of `notary-lang` S5 emitter with `BigInt` words and no `throw`; runs in Node, Workers and browsers | No-`throw` scan; Node matches Wasm and eval on the grid |
+| T1 | JSON transaction | `--txn` | One JSON document of new definition hashes and name repoints; `langc` applies it atomically; no off-host execution | Schema check; replay matches eval and DB state |
+| T2 | RISC-V zkVM ELF | `--riscv` | Deterministic rewrite core (hashing, `top_k` over stored vectors, fill boundary check) as a zkVM guest (ABI ruled in Q-S1-7) | Emulator matches eval on the grid; instruction allowlist |
+| T2 | EVM bytecode | `--evm` | Contract anchoring codebase root hashes and name repoints on chain (`tcc-evm-anchor` precedent; shape ruled in Q-S1-8) | EVM test suite passes (skips cleanly if `evm` absent) |
+
+## 9. The agent surface (A1)
+
+| Item | Place |
+|---|---|
+| One canonical form per operation, `langc fmt` | `src/fmt.c`; fixed point on each example; canonical hash and `embed` input |
+| `langc check --json` with fix hints and counts (parsed, typed, laws discharged) | `src/main.c`, `docs/CHECK-JSON.md` |
+| Database queries for agents (`callers`, `dependents`, `type`, `find-by-signature`, `name`, `hash`, `refs`, `history`) | `langc query`, also as MCP tools |
+| `SKILL.md` with 3 to 5 graded examples | `SKILL.md` |
+| `langc mcp`, an MCP server in C | `src/mcp.c` (stdio JSON-RPC) |
+| `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (drafts in S0) |
+| Token-count comparison against Python and Rust | `docs/TOKENS.md` |
+| MCP registry entry, OpenAPI description, price in the 402 response | `server.json`, `docs/openapi.yaml` |
+| Paid verification tools ($0.01 to $0.20 per call): verify a rewrite transaction, check boundary laws, verify a zkVM apply proof | x402 endpoint (Q-S1-9) |
+| `FUNDING.yml`, `funding.json`, `llms.txt`, `.well-known/ai-donate.json` | repo root and `.github/` (Q-S1-9) |
+| AgentFund milestones, human channels | USER accounts; the repo lists them |
+
+## 10. Slices (draft)
+
+| Slice | Deliverable | Gate row |
+|---|---|---|
+| S0 | Seed from `lang-template` (`tcc-wasm`, `5265a2a`), `design/DESIGN.md`, `docs/PLAN.md`, `README.md`, `AGENTS.md`, private repo and Sponsor flag | `make check` rc 0, 0 failures, 813 differential cases |
+| S1 | Q-S1-1 to Q-S1-10 rulings; `SPEC.md` and `probe/CAPABILITY.md` filled; SQLite amalgamation probe with TinyCC; domain plan | SQLite probe builds and opens `graft.db`; host probe passes |
+| S2 | Checker core (cell monads, cocells, `I`, `F`, `Partial`, `Path`, `hcomp`, `transp`, `Glue`) with R1 (`REFUSE_TRAP`, kit sites T-1 to T-10) | Old trap tests refuse or return typed values; cubical checks pass |
+| S3 | Codebase database (`graft.db`) and atomic transactions (`checker_hash`, `vectors`, hashing, names, `add`, `export`, `rename`, queries) | `export` then `add` gives the same hashes; rename is one row |
+| S4 | Base signature without models (check and eval with fixed-point `Vec`/`sim` and deterministic splice filler) | Exact `sim` and `top_k` pass; boundary laws hold in eval |
+| S5 | Host models: CodeRankEmbed Q8_0 (M1), FastApply-1.5B Q8_0 with checked filler and fallback (M2), Ollama HTTP shims (M7) | Fault-injected shim tests pass; bad apply output falls back cleanly |
+| S6 | `rewrite` transactions and laws L1 to L5 | Law regression suite discharges L1 to L5 |
+| S7 | Run targets `--wasm` (no trap), `--esm` (no `throw`) and `--txn` (JSON transaction) with a differential gate | Opcode and no-`throw` scans; differential grid, 0 mismatches |
+| S8 | RISC-V zkVM ELF (`--riscv`) for hashing, `top_k` and fill boundary check | Emulator matches eval on the grid; instruction allowlist passes |
+| S9 | EVM bytecode (`--evm`) anchoring root hashes and name repoints | EVM anchor test suite passes |
+| S10 | `langc fmt`, `langc check --json`, `langc mcp` | `fmt` fixed point; JSON schema checks; MCP calls answer |
+| S11 | `SKILL.md`, final `AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md` (comparison with Python and Rust) | Skill examples check; token table is reproducible |
+| S12 | Discovery and payment (`server.json`, `docs/openapi.yaml`, price in 402 response, `FUNDING.yml`, `funding.json`, `llms.txt`, `.well-known/ai-donate.json`) | 402 response carries the price; manifests validate |
+| S13 | Close (`docs/STATUS.md`, `docs/VALIDATION.md`, full gate audit) | Full `make check` rc 0, 0 failures, 0 open blockers |
+
+## 11. Open questions (S1)
+
+Each question has a recommended answer `(a)`.
+
+- Q-S1-1. Scope of `Code`, `Meaning` and `mu` (FOR USER ATTENTION). Is
+  `Code` only `graft-lang` definitions, or also foreign text (Python, Rust,
+  Lean)? (a) `graft-lang` definitions only in v1, so `Meaning` is the typed
+  core denotation and `mu` is the core evaluator. (b) Foreign source text
+  as well, with an AST or span carrier per foreign language.
+- Q-S1-2. Form of `phi`. (a) A finite set of syntax tree addresses into the
+  canonical AST. (b) Byte or line text spans in the formatted source.
+- Q-S1-3. Readings M1 to M7 (FOR USER ATTENTION). (a) Confirm all seven
+  readings M1 to M7 in section 6. (b) Revise one or more readings.
+- Q-S1-4. Refactoring equivalences (L5). Who registers a refactoring
+  equivalence, and what evidence does the checker accept? (a) Built-in
+  verified equivalences plus user-submitted equivalences checked by a
+  cubical `Path` or `Glue` proof term. (b) A fixed built-in set only
+  (alpha-equivalence and `langc fmt` normalization). (c) Unchecked
+  declarations trusted by signature.
+- Q-S1-5. Value of `k` for `top_k`. (a) A static bound in the type, keeping
+  allocation and zkVM loops statically bounded. (b) A runtime `Nat` with a
+  global hard cap.
+- Q-S1-6. Database engine. (a) SQLite amalgamation `3.54.1` built by TinyCC
+  with `-DSQLITE_DISABLE_INTRINSIC` (precedent: `notary-lang`,
+  `trustee-lang`; Turso reads the SQLite format, while the Turso engine is
+  Rust and TinyCC cannot build it). (b) Turso / libSQL as an external engine.
+- Q-S1-7. The zkVM ABI for `--riscv`. (a) Carry over the `trustee-lang` and
+  `notary-lang` ruling: static RV64IM ELF64 for SP1 v6.3.1 with its six
+  pinned syscalls. (b) RV32IM ELF32 for RISC Zero. (c) A neutral RV32IM
+  ELF32 with a two-call I/O ABI.
+- Q-S1-8. EVM contract shape and chain for `--evm`. (a) Root-hash and
+  name-repoint anchor contract following `tcc-evm-anchor`, chain-agnostic
+  EVM bytecode. (b) Full on-chain definition storage. (c) Specific chain
+  and ABI supplied by the USER.
+- Q-S1-9. x402 prices, facilitator and funding files. The USER supplies the
+  prices, payee address, facilitator, entity and channels. (a) Placeholder
+  prices ($0.01 to $0.20 per call), a native `langc serve` built by TinyCC,
+  and the account-wide `MavenRain/.github/FUNDING.yml` until the USER gives
+  the values. (b) Supply exact prices, facilitator and addresses now.
+- Q-S1-10. Licenses and card prompts of CodeRankEmbed Q8_0 and
+  FastApply-1.5B-v1.0 Q8_0. (a) Permit fetching the two Hugging Face model
+  cards in S1 to verify licenses and exact prompt templates. (b) The USER
+  supplies the license and card prompt text directly. (c) Replace one or
+  both models.

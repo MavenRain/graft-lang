@@ -1,0 +1,36 @@
+# graft-lang
+
+graft-lang is a cubical type theory domain-specific language for codebase
+rewriting with an embedding model and a fast apply model (`hcomp`). The
+compiler refuses each program that can cause a runtime error or a trap. A
+codebase is one SQLite database of typed, checked definitions. Each
+definition has the hash of its syntax tree as its key. Text files are an
+input format and an export view.
+
+It comes from lang-template with the tcc-wasm host (TinyCC). Status: S0
+seed. `docs/PLAN.md` holds the rulings, the readings, the slices and the
+open questions.
+
+## When to use graft-lang (draft)
+
+| Use it when | Use something else when |
+|---|---|
+| A codebase rewrite must not fail or trap at run time | Quick scripts where a crash is acceptable (Python) |
+| One source must give Wasm, a JS ES module, a JSON transaction, a RISC-V zkVM ELF or EVM anchor bytecode | General systems code (Rust, C) |
+| Agents retrieve and apply code changes and must see only checked database states | The code is not in the graft-lang database |
+| An apply step must obey checked cubical boundary laws even when a model fails | Free-form text edits with no boundary check |
+
+## Files
+
+- `design/DESIGN.md`: the request, verbatim. It is the only source of the
+  core types and the core operations.
+- `docs/PLAN.md`: the rulings, the readings, the slices and the open
+  questions.
+- `AGENTS.md`: how an agent uses the language (draft).
+- `SPEC.md`: the specification. Fill each section.
+- `formers/FORMERS.md`: the type formers. `formers/tcc-wasm.md` gives their
+  status on the tcc-wasm host.
+- `probe/CAPABILITY.md`: the host probe.
+- `docs/STATUS.md` and `docs/VALIDATION.md`: the status and the gate results.
+- `docs/host/README.md`: how to build and test the host kit, and how to
+  replace the sample domain in `domain/`.
