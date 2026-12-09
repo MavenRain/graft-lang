@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S1 (before milestone M0). `graft-lang` is the language
+Status: draft at slice S2 (milestone M0 complete). `graft-lang` is the language
 name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -10,16 +10,16 @@ rewriting with a stored embedding model (`embed`) and a checked fast apply
 model (`apply` as `hcomp`). One program defines typed codebase terms,
 queries and rewrite steps over a content-addressed codebase database. The
 compiler checks every definition against the cubical type system, enforces
-the no-trap rule R1 (no program that can cause a runtime error or trap
-typechecks, once S2 removes kit trap paths T-1 to T-10), checks cubical
-boundary and type-class morphism laws L1 to L5, and refuses user-declared
-families, axioms and general recursion.
+the no-trap rule R1 (S2 removed kit trap paths T-1 to T-10 and gates every
+Wasm module with `build/notraptool`), checks cubical boundary and type-class
+morphism laws L1 to L5, and refuses user-declared families, axioms and
+general recursion.
 
 The host is the `tcc-wasm` kit compiled by TinyCC (`PIN`), paired with the
 SQLite `3.54.1` codebase database (`graft.db`, R5, ruling `Q-S1-6 (a)`) and
 two local models of at most 3 GB each (R4, ruling `Q-S1-10 (a)`). The
-selected run targets (T1) are WebAssembly MVP modules (`--wasm`), JS ES
-modules (`--esm`) and JSON transactions (`--txn`). The selected proof forms
+selected run targets (T1) are WebAssembly 1.0 modules with multi-value
+results (`--wasm`), JS ES modules (`--esm`) and JSON transactions (`--txn`). The selected proof forms
 (T2) are RISC-V zkVM ELF64 (`--riscv` for SP1 v6.3.1, ruling `Q-S1-7 (a)`)
 and chain-agnostic EVM anchor bytecode (`--evm`, ruling `Q-S1-8 (a)`).
 Native C99 unit and Lean 4 export are not selected (`design/DESIGN.md`
@@ -72,23 +72,26 @@ writes every target output; a program cannot perform raw I/O.
 
 The type formers are F1 to F15 of `formers/FORMERS.md`. This language uses
 the `tcc-wasm` column of the realization matrix. `formers/tcc-wasm.md`
-gives the host form of each former. In S2, the Cubical TT kernel port adds
-interval `I`, face formulas `F`, `Partial`, `Path`, `PathP`, `hcomp`,
-`hfill`, `transp` and `Glue`, and enforces the cell monad and cocell
-reading (`docs/PLAN.md` section 4).
+gives the host form of each former. S2 ported the Cubical TT kernel (`I`,
+face terms with `~`, `/\`, `\/`, systems `[k -> t]`, `Path`, `PathP`,
+`hcomp`, internal `hfill`, `transp` and `Glue`) and enforces the cell monad
+and cocell reading (`docs/PLAN.md` section 4, `Q-S2-4 (a)`).
 
 | ID | Status on tcc-wasm | Effect on this language | Open item |
 |---|---|---|---|
-| F15 | PARTIAL: only `domain/domain.lang` declares an indexed family; a constructor takes indices first; no field type refers to an index; the index erases on Wasm | `Hits (bound)` in S1 and static-bound `top_k` (`Q-S1-5`) rely on indices. Final host representation of indexed base types is not ruled until S4 | O18 |
-| F6 | DONE with HOST-LIMIT: a fold over a run-time value with two or more recursive fields refuses with `REFUSE_RUNTIME_TREE` | `Code` ASTs are branching trees. Run-time representation and traversal of `Code` are not ruled until S4 | O18 |
+| F15 | PARTIAL: only `domain/domain.lang` declares an indexed family; a constructor takes indices first; the index erases on Wasm | `Hits (bound)` in S2 and static-bound `top_k` (`Q-S1-5`) rely on indices. Final host representation of indexed base types is not ruled until S4 | O18 |
+| F6 | DONE with HOST-LIMIT: a fold over a run-time value with two or more recursive fields refuses with `REFUSE_RUNTIME_TREE` (`test/ir/tree.lang`); unbounded run-time heap refuses with `REFUSE_LOWER` | `Code` ASTs are branching cells (`codeAssoc`, `codeSquash`). Run-time representation and traversal of `Code` are not ruled until S4 | O18 |
 | F9 | DONE with HOST-LIMIT: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | Compiled target entries stay first order; lambdas appear directly as eliminator arguments | none |
-| F12, F13 | DONE: `Eq` with `refl`, `symm`, `trans`, `transport` and `cong`; the host kit has no `Path` (`probe/CAPABILITY.md` section 9) | S2 ports the Cubical TT kernel for `Path`, `Partial` and `hcomp`. The relation of `Eq` to `Path` is not ruled until S2 | O14 |
-| R2 (CM) | NOT IN KIT: the seed kit does not yet check the cell monad restriction (`REFUSE_CELL`) or guarded cocells | S2 adds the cell monad and cocell check (`docs/PLAN.md` section 4) | O15 |
+| F12, F13 | DONE: `Path` replaces `Eq` (`Q-S2-3 (a)`); `refl`, `sym`, `cong`, `funExt`, `hcomp`, `transp` and `Glue` are builtins; `symm`, `trans`, `transport` and `ua` are domain defs | Cubical TT kernel is live in S2; `apply` and `compPath` come in S4 | O14 (ruled) |
+| R2 (CM) | DONE: cell monad check (`REFUSE_CELL`) and guarded `cofamily` cocells enforced (`Q-S2-4 (a)`) | Guest programs use cell monads (`FreeMon`, `Bag`, `Code`); kit `List` is refused in guest mode (`REFUSE_CELL`) | O15 (ruled) |
 
-One deviation from graft-lang R1: `formers/tcc-wasm.md` (line 10) keeps the
-trap flags of erased proofs on Wasm. Graft-lang R1 removes all ten kit trap
-paths T-1 to T-10 and deletes the trap flag lane in S2 (`docs/PLAN.md`
-section 2; O12, O13).
+S2 removes all ten kit trap paths T-1 to T-10 (`docs/PLAN.md` section 2;
+`Q-S2-1 (a)`, `Q-S2-2 (a)`, `Q-S2-5 (a)`): `AddFits`/`MulFits`/`fits`
+enforce overflow-free `Nat` arithmetic (`REFUSE_TRAP`), the lazy trap flag
+lane and `IR_STMT_TRAP` are deleted, heap bounds are static (`memory`
+`min = max`), `Flag` ABI decode returns typed `Refused` for values above 1,
+`div_u`/`rem_u` stay guarded behind `divisor()`, and `build/notraptool`
+gates every built Wasm module.
 
 ## 4. Structures
 
@@ -118,11 +121,11 @@ base signature.
 
 | Type | Meaning (design section) | Definition |
 |---|---|---|
-| `I` | Cubical interval with endpoints `0` and `1` (section 2, Methodology) | Probe-forced: absent from kit (`probe/CAPABILITY.md` section 9); Cubical TT primitive ported in S2 (O14) |
-| `F` | Face formula (cofibration `phi` describing an edit region; section 2, Fast apply) | Ruled `Q-S1-2 (a)`: finite set of canonical AST addresses. S1 stand-in: `family Addr` (`domain/domain.lang:6`). Cubical `F` ported in S2 (O2, O14) |
-| `Partial phi A` | Partial element defined on faces where `phi = 1` (section 2, Fast apply) | Probe-forced: absent from kit (`probe/CAPABILITY.md` section 9); Cubical TT primitive ported in S2 (O14) |
-| `Path A x y` | Path type `(i : I) -> A` with endpoint equations (section 2, Methodology) | Probe-forced: `Path` is `NAME_UNKNOWN` in kit (`probe/CAPABILITY.md` section 9; kit has `Eq` only); ported in S2 (O14) |
-| `Code` | Code fragments; quotient cell monad with refactoring paths (section 2, Semantic domain; M1) | Ruled `Q-S1-1 (a)`: `graft-lang` definitions only in v1. S1 stand-in: `family Code` (`domain/domain.lang:8`, with `Kind` and `Entry`). Probe-forced: only `domain/domain.lang` declares families (`REFUSE_DATA`), and run-time trees hit `REFUSE_RUNTIME_TREE` (O1, O18) |
+| `I` | Cubical interval with endpoints `i0` and `i1` (section 2, Methodology) | Ported in S2 (`src/front/check.c`, `src/front/eval.c`; O14 ruled) |
+| `F` | Face formula (cofibration `phi` describing an edit region; section 2, Fast apply) | Ruled `Q-S1-2 (a)`: finite set of canonical AST addresses (`Addr` and `AddrRegion = Bag Addr` in `domain/domain.lang`). In S2, cubical faces are `I` terms built with `~`, `/\`, `\/` (no separate `F` surface name) |
+| `Partial phi A` | Partial element defined on faces where `phi = 1` (section 2, Fast apply) | In S2, partial elements are systems `[k -> t]` inside `hcomp` and `Glue` (no separate `Partial` surface name; O14 ruled) |
+| `Path A x y` | Path type `(i : I) -> A` with endpoint equations (section 2, Methodology) | Ported in S2 (`Path` and `PathP` replace `Eq`, `Q-S2-3 (a)`; `refl`, `sym`, `cong`, `funExt` builtins; `symm`, `trans`, `transport` domain defs) |
+| `Code` | Code fragments; quotient cell monad with refactoring paths (section 2, Semantic domain; M1) | Ruled `Q-S1-1 (a)` and `Q-S1-4 (a)`: `graft-lang` definitions only in v1; S2 cubical cell `family Code` in `domain/domain.lang` carries `codeLeaf`, `codeNode`, refactoring equivalence path `codeAssoc` and set squash `codeSquash` (full base signature in S4, O18) |
 | `Codebase` | Modular collection of definitions with cubical structure (section 2, Semantic domain; section 3) | Ruled M4 and `Q-S1-6 (a)`: SQLite database `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`; S1 schema draft in `probe/sqlite-probe.c`). Host language type in S3/S4 (O6, O17, O18) |
 | `Meaning` | Semantic denotation type for code (section 2, Semantic domain) | Ruled `Q-S1-1 (a)`: typed core denotation of `graft-lang`. Host form in S2/S4 (O1, O18) |
 | `Vec` | Embedding vector space with inner product (section 2, Semantic domain) | Ruled M3: 768 signed 16-bit fixed-point components (1536 bytes in `vectors.vec`, L2-normalized on host). Probe-forced: kit has u64 `Nat` only and no floating point (`probe/CAPABILITY.md` section 4; O3, O18) |
@@ -167,10 +170,14 @@ validates 13 modules). Types and universes erase on Wasm. Proof contents
 erase completely; in the seed kit their lazy trap flags remain until S2
 removes kit trap paths T-1 to T-10 under R1.
 
+In S2, entries with `Flag` inputs return two `i64` values: status, then
+value. These modules require the Wasm multi-value extension. Entries with
+only `Nat` inputs return one `i64`.
+
 Per `design/DESIGN.md` section 5 and reading M6 (`docs/PLAN.md` section 8),
 slices S7 to S9 implement five targets:
 
-- T1 `--wasm`: WebAssembly MVP module with zero trap opcodes; `embed`
+- T1 `--wasm`: WebAssembly 1.0 plus multi-value, with no runtime traps; `embed`
   vectors and `apply` candidates enter as inputs or host imports.
 - T1 `--esm`: JS ES module using `BigInt` words with zero `throw`
   statements.
@@ -245,14 +252,18 @@ The facts from `probe/CAPABILITY.md` that set the design:
 - SQLite `PRAGMA foreign_keys` is per connection and must be enabled on
   every open (SQLite section; O17).
 
-Output checks (`make check` via `test/gate.sh`, `test/review.sh` and
-`build/fronttool`): 10 examples check, 9 parse refusals, 19 check refusals,
-32 evals, 10 IR lowerings, 13 Wasm modules pass `wasm-validate` and
-`wasm-objdump -x`, 813 differential cases compare Wasm against `langc eval`
-with 0 mismatches, the SQLite probe passes, a dash scan forbids U+2013 and
-U+2014 outside `design/DESIGN.md`, and review and domain regressions pass.
-There is no axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every
-axiom in a program. S2 and S7 add the Wasm no-trap opcode scan and the JS
+Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
+`build/fronttool`, `build/pathtool` and `build/notraptool`): 32 examples
+check, 17 parse refusals, 173 check refusals (including `REFUSE_CELL`,
+`REFUSE_TRAP`, `PATH_END`, `SYSTEM_COVER`, `GLUE_EQUIV` and domain rows),
+10 kit-only refusals, 113 evals, 32 IR lowerings, 6 IR refusals, 2 golden
+IR lowerings, 4 notrap module checks, 10 notrap bad rows, 12 spine evals,
+35 Wasm modules pass `wasm-validate`, `build/notraptool` and
+`wasm-objdump -x`, 2333 differential cases compare Wasm against `langc
+eval` with 0 mismatches and 0 traps, the SQLite probe passes, a dash scan
+forbids U+2013 and U+2014 outside `design/DESIGN.md`, and review, domain
+and path regressions pass. There is no axiom report because kit rule R2
+(`REFUSE_AXIOM`) refuses every axiom in a program. S7 adds the JS
 no-`throw` scan.
 
 ## 9. Open items
@@ -297,21 +308,28 @@ O20 records the host CLI gap found by the probe.
   (USER): (b) S1 replaces the kit sample domain with a same-shape baseline
   (`Kind`, `Entry`, `Addr`, `Code`, `Hits (bound)`); S2 gives the baseline
   its cubical types.
-- O12 (`Q-S2-1`). Arithmetic with no overflow trap and total ABI decode
-  (kit trap sites T-1 to T-9). Probe-forced (`probe/CAPABILITY.md` sections
-  1 and 4): `natAdd` and `natMul` trap on u64 overflow (`EVAL_OVERFLOW`,
-  Wasm `trap`), and `pick 2 4 9` traps on Wasm. Not ruled (slice S2).
+- O12 (`Q-S2-1`, `Q-S2-5`). Arithmetic with no overflow trap, total ABI
+  decode and Wasm div/rem guard (kit trap sites T-1 to T-9). RULED
+  2026-12-09 (USER): `Q-S2-1 (a)` (`AddFits`/`MulFits` evidence in the
+  type; total `Flag` ABI decode returning `Refused`; static heap bound) and
+  `Q-S2-5 (a)` (keep guarded `i64.div_u`/`i64.rem_u` behind `divisor()`,
+  checked by `build/notraptool`; refuse unguarded div/rem and signed
+  `div_s`/`rem_s`). Implemented in S2.
 - O13 (`Q-S2-2`). Evaluator step limit (`EVAL_FUEL`, 20000000 steps) and
   depth limit (`EVAL_DEPTH`, 2000 levels) under R1 (kit trap site T-10).
-  Probe-forced (`probe/CAPABILITY.md` sections 3 and 6): `eval-fuel` stops
-  with `EVAL_FUEL` at 673.2 MB and `eval1000` stops with `EVAL_DEPTH` even
-  when Wasm runs `d1000` cleanly. Not ruled (slice S2).
+  RULED 2026-12-09 (USER): (a) structural recursion with a static step
+  bound; a limit is a compiler diagnostic, never a program result.
+  `CORE_TRAP`, `VAL_TRAP` and `EVAL_OVERFLOW` deleted in S2.
 - O14 (`Q-S2-3`). Relation of `Eq` to `Path` after the Cubical TT kernel
-  port. Probe-forced (`probe/CAPABILITY.md` section 9): the host kit has
-  `Eq`, `refl`, `symm`, `trans`, `transport` and `cong`, and `Path` is
-  `NAME_UNKNOWN`. Not ruled (slice S2).
-- O15 (`Q-S2-4`). Cell monad reading (row CM, `REFUSE_CELL`) and cocell
-  reading. Not ruled (slice S2).
+  port. RULED 2026-12-09 (USER): (a) `Path` replaces `Eq`; kit names
+  (`refl`, `sym`, `symm`, `trans`, `transport`, `cong`) stay as builtins or
+  domain defs over `Path`. Implemented in S2.
+- O15 (`Q-S2-4`, `Q-S2-6`). Cell monad reading (row CM, `REFUSE_CELL`),
+  cocell reading and S2 port scope. RULED 2026-12-09 (USER): `Q-S2-4 (a)`
+  (carry over the `notary-lang` and `trustee-lang` reading without change)
+  and `Q-S2-6 (a)` (port `notary-lang` S2 source as is so its checks and
+  tests stay as regressions; S4 prunes what the base signature replaces).
+  Implemented in S2.
 - O16 (`Q-S3-1`). Definition hash function and canonical tree input
   encoding (32-byte keys in `probe/sqlite-probe.c`). Not ruled (slice S3).
 - O17 (`Q-S3-2`). Schema detail (`WITHOUT ROWID`, `txlog` columns,
@@ -346,7 +364,11 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M0, 2026-12-08): S0 done at `4dba639`. S1 complete and staged (Q-S1-1
-to Q-S1-11 ruled, SQLite `3.54.1` probe wired and green, host capability
-probe complete, same-shape domain baseline green at seed counts, `SPEC.md`
-filled). S2 (Cubical TT kernel port and R1 no-trap checker) is next.
+Status (M0, 2026-12-09): M0 is complete. S0 done at `4dba639`; S1 committed
+at `6613505`; S2 complete and staged (Q-S2-1 to Q-S2-6 ruled, Cubical TT
+kernel ported from `notary-lang` `1bcab14`, R1 no-trap checker and
+`build/notraptool` removing T-1 to T-10, cubical domain baseline `Kind`,
+`Entry`, `Addr`/`AddrRegion`, `Code` cell with `codeAssoc`/`codeSquash`,
+and `Hits (bound)`, 35 Wasm modules valid and `notraptool` clean, 2333
+differential cases with 0 mismatches and 0 traps). S3 (SQLite codebase
+database `graft.db` and atomic transactions) is next.

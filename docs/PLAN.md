@@ -69,25 +69,46 @@ each question.
 - Q-S1-11 (b). S1 replaces the kit sample domain with a baseline of the
   same shapes. Not selected: (a) keep the sample in S1 and replace it in S2.
 
-## 2. The reading of R1 on the tcc-wasm kit (draft)
+### The S2 rulings
 
-Draft. S1 had no question for this section. Q-S2-1 and Q-S2-2 in section 11
-rule it in S2. The `tcc-wasm` seed kit traps today on ten paths
+The USER ruled these on 2026-12-09 (S2 STEP 1, two dialogs).
+
+- Q-S2-1 (a). `Nat` has a bound in its type. The checker proves that each
+  sum and each product stays in the 64-bit word, or it refuses. No
+  operation traps on overflow (T-1).
+- Q-S2-2 (a). Recursion is structural only. Each checked term has a static
+  step bound. A step or depth limit is a compiler diagnostic and never a
+  program result (T-10).
+- Q-S2-3 (a). `Path` replaces `Eq`. The kit names `refl`, `symm`, `trans`,
+  `transport` and `cong` stay as definitions over `Path`.
+- Q-S2-4 (a). The cell monad reading (row CM, `REFUSE_CELL`) and the cocell
+  reading of `notary-lang` and `trustee-lang` carry over without change.
+- Q-S2-5 (a). Keep the `notary-lang` T-8 form: guarded `i64.div_u` and
+  `i64.rem_u` behind `divisor()` (a zero divisor maps to 1 so the opcode
+  cannot trap), checked by `build/notraptool`.
+- Q-S2-6 (a). Port the `notary-lang` S2 source as is so its checks and tests
+  stay as regressions; S4 prunes what the `graft-lang` base signature
+  replaces.
+
+## 2. The reading of R1 on the tcc-wasm kit (ruled)
+
+Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
+kit traps today on ten paths
 (T-1 to T-10). S2 removes all ten paths so that no Wasm trap opcode remains.
 An opcode scan of the Wasm code section gates each built module.
 
-| # | Kit trap path | Source site | Removal (draft) |
+| # | Kit trap path | Source site | Removal |
 |---|---|---|---|
-| T-1 | Overflow in `natAdd` and `natMul` (`2^64 - 1`) | `src/front/eval.c`, `src/front/lower.c`, `src/wasm.c` | Replace trapping overflow with bounded or proven no-overflow arithmetic or saturating fixed-width words (Q-S2-1). |
+| T-1 | Overflow in `natAdd` and `natMul` (`2^64 - 1`) | `src/front/eval.c`, `src/front/lower.c`, `src/wasm.c` | `Nat` has a bound in its type; the checker proves that each sum and product stays in the 64-bit word, or it refuses (Q-S2-1 (a)). |
 | T-2 | Lazy trap flags on values, heap blocks and proofs | `src/ir.h`, `src/front/lower.c`, `test/ir/proof-trap.lang` | Delete the trap flag lane once no operation can set a trap flag. |
 | T-3 | Entry strict trap `IR_STMT_TRAP` (`unreachable`, `0x00`) | `src/ir.h`, `src/front/lower.c`, `src/wasm.c` | Delete `IR_STMT_TRAP` and all `unreachable` emission. |
 | T-4 | Heap OOM in `part_alloc` (`memory.grow`, `0x40`, then `unreachable`) | `src/wasm.c` (`WASM_MAX_PAGES = 16384`) | Prove a static heap bound in the checker; allocate a fixed memory size and drop `memory.grow`. |
 | T-5 | Entry `Flag` argument decode (`flag_guard` -> `unreachable`) | `src/wasm.c` (`i64.gt_u 1`) | Use a total ABI decode (canonical mask or typed sum) with no `unreachable`. |
 | T-6 | `IR_STMT_SWITCH` / `br_table` (`0x0E`) out-of-range `unreachable` | `src/wasm.c` | Tags are exhaustive by typing; route the default label to a valid arm and drop `unreachable`. |
 | T-7 | Trailing filler `unreachable` in `part_entry` | `src/wasm.c` | Emit structured total returns on every path; drop the filler `unreachable`. |
-| T-8 | Guarded `i64.div_u` (`0x80`) in `IR_OP_MUL_CARRY` | `src/wasm.c` | Drop `IR_OP_MUL_CARRY` and emit no Wasm div or rem opcodes (`0x7f` to `0x82`). |
+| T-8 | Guarded `i64.div_u` (`0x80`) in `IR_OP_MUL_CARRY` | `src/wasm.c` | Drop `IR_OP_MUL_CARRY`; keep guarded `i64.div_u` (`0x80`) and `i64.rem_u` (`0x82`) behind `divisor()` (mapping 0 to 1) for `mulFits`, `natDiv` and `natMod`, and check every emitted `div_u` or `rem_u` with `build/notraptool` (Q-S2-5 (a)). |
 | T-9 | Call stack depth and memory load/store bounds | `src/wasm.c` (`WASM_DEPTH_MAX = 2000`; no `call_indirect`) | Keep direct leaf calls only; prove every offset inside the static heap size. |
-| T-10 | Evaluator `trap` result (`CORE_TRAP`, `VAL_TRAP`, `EVAL_OVERFLOW`) | `src/front/core.h`, `src/front/eval.c`, `src/front/check.c` | Delete `VAL_TRAP` and `CORE_TRAP`; every checked term reduces to a value. |
+| T-10 | Evaluator `trap` result (`CORE_TRAP`, `VAL_TRAP`, `EVAL_OVERFLOW`) | `src/front/core.h`, `src/front/eval.c`, `src/front/check.c` | Delete `VAL_TRAP` and `CORE_TRAP`; every checked term reduces to a value. Structural recursion with a static step bound makes each limit a compiler diagnostic (Q-S2-2 (a)). |
 
 R1 also applies to each new target and each new base operation (draft; the
 slice that adds the target or the operation rules its row):
@@ -139,11 +160,11 @@ and `-DSQLITE_DISABLE_INTRINSIC` (precedent: `notary-lang` and
 - Agent queries: `name`, `hash`, `refs`, `callers`, `dependents`, `type`,
   `find-by-signature`, `history` (one JSON object per line).
 
-## 4. The type formers (R2, draft)
+## 4. The type formers (R2, ruled)
 
-Draft. S1 had no question for this section. Q-S2-4 in section 11 rules it
-in S2. The cell monad and cocell reading of `notary-lang`
-and `trustee-lang` `docs/PLAN.md` section 4 carries over:
+Ruled in S2 (Q-S2-3 (a) and Q-S2-4 (a), section 1). The cell monad and
+cocell reading of `notary-lang` and `trustee-lang` `docs/PLAN.md` section 4
+carries over without change, and `Path` replaces `Eq`:
 
 - Cell monads follow the `restrict-lang` reading (row CM): a `family` with a
   type parameter where the parameter is the one field of one generator, and
@@ -156,6 +177,8 @@ and `trustee-lang` `docs/PLAN.md` section 4 carries over:
   many generators of finite arity.
 - S2 ports the Cubical TT kernel (`notary-lang` S2 / `rampart-lang`
   precedent) to the `tcc-wasm` kit.
+- `Path` replaces the kit `Eq` (Q-S2-3 (a)). `refl`, `symm`, `trans`,
+  `transport` and `cong` stay as definitions over `Path`.
 - `List` and `Nat` come from R2 (cell monads), not from the R3 base
   signature.
 - Domain cell reading (draft): `Code` is a quotient cell monad whose path
@@ -255,9 +278,9 @@ from this table.
 | Group | Names | Notes (draft) |
 |---|---|---|
 | Base types | `Code`, `Codebase`, `Meaning`, `Vec`, `Real`, `Name` | `Code` and `Meaning` scope ruled in Q-S1-1; `Vec` and `Real` are fixed-point (M3) |
-| Cubical types | `I`, `F`, `Partial`, `Path` | Interval, face formulas (`phi` form ruled in Q-S1-2), partial elements, paths |
+| Cubical types | `I`, `Path`, `PathP` (plus face terms and systems) | Interval `I` (`i0`, `i1`), paths and dependent paths (`Q-S2-3 (a)`). No separate `F` or `Partial` surface name in S2: faces are `I` terms built with `~`, `/\`, `\/` (`phi` AST-address carrier `Addr` ruled in Q-S1-2), and partial elements are systems `[k -> t]` inside `hcomp` and `Glue` |
 | Semantics and retrieval | `mu`, `embed`, `sim`, `top_k`, `range`, `retrieve` | Stored `embed` (M1), exact integer `sim` (M3), static `k` bound (Q-S1-5) |
-| Cubical composition | `apply` (`hcomp`), `hfill`, `compPath`, `transp`, `Glue` | Checked filler with splice fallback for `apply` (M2) |
+| Cubical composition | `hcomp`, `transp`, `Glue` (S2); `apply`, `compPath` (S4) | S2 provides `hcomp`, `transp`, `Glue` (`glue`, `unglue`), internal `hfill` in `eval.c`, and domain defs `symm`, `trans` and `transport`; S4 adds `apply` (checked filler over `hcomp` with splice fallback, M2) and `compPath` |
 | Transaction | `rewrite` | One atomic codebase transaction (M4) |
 
 Laws (draft, checked in S6):
@@ -386,25 +409,43 @@ and section 1 has the ruling.
 ### Questions for later slices
 
 S1 had no question for these drafts. Each question is open until the slice
-in its name.
+in its name. S2 ruled Q-S2-1 to Q-S2-6 (section 1).
 
-- Q-S2-1 (section 2, T-1). Arithmetic with no overflow trap. (a) A `Nat`
+- Q-S2-1. RULED 2026-12-09 (USER): (a).
+  (section 2, T-1). Arithmetic with no overflow trap. (a) A `Nat`
   with a bound in the type, so that the checker proves that each sum and
   each product stays in the 64-bit word. (b) Saturating 64-bit words.
   (c) Checked operations that give a sum type.
-- Q-S2-2 (section 2, T-10). The evaluator limits under R1. The kit
+- Q-S2-2. RULED 2026-12-09 (USER): (a).
+  (section 2, T-10). The evaluator limits under R1. The kit
   evaluator has a step limit (`EVAL_FUEL_STEPS`) and a depth limit
   (`EVAL_DEPTH_LIMIT`, 2000). (a) Structural recursion only, with a static
   step bound for each checked term, so that a limit is a compiler
   diagnostic and never a program result. (b) Keep the limits as a typed
   result.
-- Q-S2-3 (sections 4 and 7). `Eq` against `Path`. The kit has `Eq`, `refl`,
+- Q-S2-3. RULED 2026-12-09 (USER): (a).
+  (sections 4 and 7). `Eq` against `Path`. The kit has `Eq`, `refl`,
   `symm`, `trans`, `transport` and `cong`. (a) `Path` replaces `Eq`, and
   the kit names stay as definitions over `Path`. (b) The two types stay,
   with a conversion.
-- Q-S2-4 (section 4). The cell monad reading (row CM, `REFUSE_CELL`) and
+- Q-S2-4. RULED 2026-12-09 (USER): (a).
+  (section 4). The cell monad reading (row CM, `REFUSE_CELL`) and
   the cocell reading. (a) Carry over the `notary-lang` and `trustee-lang`
   reading without change. (b) Revise the reading.
+- Q-S2-5. RULED 2026-12-09 (USER): (a).
+  (section 2, T-8). Wasm `i64.div_u` and `i64.rem_u` opcodes. `notary-lang`
+  keeps them guarded behind `divisor()` (mapping 0 to 1) and checks the
+  guard in `build/notraptool`; the draft T-8 row said zero `0x7f` to `0x82`
+  opcodes. (a) Keep the `notary-lang` form: guarded div/rem checked by
+  `notraptool`, and update the T-8 row. (b) Zero div/rem opcodes: rewrite
+  `mulFits`, `natDiv` and `natMod` without div/rem and refuse all four
+  opcodes in `notraptool`.
+- Q-S2-6. RULED 2026-12-09 (USER): (a).
+  (S2 port scope). `notary-lang` S2 carries pontoon checks that `graft-lang`
+  does not need (`REFUSE_SIG`, `REFUSE_STATE`, `REFUSE_HISTORY_WRITE`,
+  `REFUSE_LAW`, `REFUSE_MAP`). (a) Port the `notary-lang` S2 source as is
+  (its tests stay as regressions) and prune in S4 when the base signature
+  replaces them. (b) Prune the pontoon checks in S2.
 - Q-S3-1 (section 3). The definition hash function and its input encoding.
   (a) SHA-256 over the canonical tree bytes with a domain tag (the S1
   probe uses 32-byte keys). (b) BLAKE3. (c) Keccak-256, the native hash of

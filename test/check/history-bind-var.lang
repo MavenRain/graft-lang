@@ -1,0 +1,3 @@
+-- REFUSE_HISTORY_WRITE: a variable in a history field, although its value is an add (rule D-9 reads the term).
+state State := makeState history (earned : Nat)
+def bump : State -> Option State := fun (s : State) => bind (addFits (earned s) 1) (fun (w : AddFits (earned s) 1) => bind (some (natAdd (earned s) 1 w)) (fun (v : Nat) => some (makeState v)))

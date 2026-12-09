@@ -1,10 +1,26 @@
--- The domain baseline in use, with the indexed family Hits (former F15).
+-- The cubical domain baseline: Kind, Entry, Addr (phi carrier), Code cell
+-- with registered refactoring equivalence codeAssoc, and indexed Hits (F15).
 def parseEntry : Entry := makeEntry termKind 3 10
 def probeEntry : Entry := makeEntry testKind 1 40
 def listing : List Entry := cons parseEntry (cons probeEntry nil)
-def listingWeight : Nat := codeWeight listing
-def listingTerm : Nat := termWeight listing
+def listingWeight : Option Nat := codeWeight listing
+def listingTerm : Option Nat := termWeight listing
 def site : Addr := addrStep 1 (addrStep 2 addrRoot)
-def siteDepth : Nat := addrDepth site
+def siteDepth : Option Nat := addrDepth site
+def phiRegion : AddrRegion := bagOp Addr (bagOf Addr site) (bagOf Addr addrRoot)
+def phiSwap : Path AddrRegion (bagOp Addr (bagOf Addr site) (bagOf Addr addrRoot)) (bagOp Addr (bagOf Addr addrRoot) (bagOf Addr site)) :=
+  fun (i : I) => bagComm Addr (bagOf Addr site) (bagOf Addr addrRoot) i
+def leftGrouped : Code := codeNode (codeNode codeLeaf codeLeaf) codeLeaf
+def rightGrouped : Code := codeNode codeLeaf (codeNode codeLeaf codeLeaf)
+def codeAssocPath : Path Code leftGrouped rightGrouped :=
+  fun (i : I) => codeAssoc codeLeaf codeLeaf codeLeaf i
+def codeAssocBack : Path Code rightGrouped leftGrouped :=
+  symm Code leftGrouped rightGrouped codeAssocPath
+def codeAssocRound : Path Code leftGrouped leftGrouped :=
+  trans Code leftGrouped rightGrouped leftGrouped codeAssocPath codeAssocBack
+def codeAssocAt0 : Code := codeAssocPath @ i0
+def codeAssocAt1 : Code := codeAssocPath @ i1
+def codeFill : Code :=
+  hcomp Code (~i0 \/ i0) (fun (i : I) => [ ~i0 -> codeAssocPath @ i, i0 -> rightGrouped ]) leftGrouped
 def hits : Hits 3 := makeHits 3 250
 def hitTotal : Nat := hitCount hits

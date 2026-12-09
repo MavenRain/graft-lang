@@ -1,5 +1,6 @@
 // Runs entries of a langc Wasm module and prints each result as `langc eval`
-// does: a number, or `trap` when the module traps.
+// does: a number, `trap` when the module traps, or `Refused` when an entry
+// with a Flag parameter returns the status 1 (its results are [status, value]).
 // Usage: node test/run-wasm.mjs FILE NAME [ARGS...]
 //        node test/run-wasm.mjs FILE -   (one `NAME [ARGS...]` line on stdin per call)
 import { readFileSync } from "node:fs";
@@ -11,11 +12,14 @@ if (file === undefined || name === undefined) {
 }
 const instance = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(file)), {});
 
+const show = (w) => BigInt.asUintN(64, w).toString();
 const call = ([entry, ...words]) => {
   const fn = instance.exports[entry];
   if (typeof fn !== "function") throw new Error(`no exported entry '${entry}'`);
   try {
-    return BigInt.asUintN(64, fn(...words.map(BigInt))).toString();
+    const r = fn(...words.map(BigInt));
+    const [status, value] = Array.isArray(r) ? r : [0n, r];
+    return { 0: show(value), 1: "Refused" }[String(status)] ?? `status ${show(status)}`;
   } catch (e) {
     if (e instanceof WebAssembly.RuntimeError) return "trap";
     throw e;

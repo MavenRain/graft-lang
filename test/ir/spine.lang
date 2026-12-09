@@ -1,20 +1,43 @@
--- The spine lowerings. Each list or Addr here exists only at run time, so
--- `langc ir` walks its spine. The gate compares `langc eval` results.
+-- The spine lowerings. Each list, Size or Addr here exists only at run time,
+-- so `langc ir` refuses it (heap use has no static bound). The gate checks evals.
 def noNats : List Nat := nil
 -- The list 1, 2, ..., n.
-def upFrom : (n : Nat) -> List Nat := fun (n : Nat) => unfold (fun (k : Nat) => some (pair k (natAdd k 1))) n 1
--- At seed 3 the step gives some(trap), so the list gets a trap tail.
-def upTrap : (n : Nat) -> List Nat := fun (n : Nat) => unfold (fun (k : Nat) => flagIf (natEq k 3) (some (fold (fun (p : Prod Nat Nat) => p) (pair 0 0) (natAdd 18446744073709551615 1))) (some (pair k (natAdd k 1)))) n 1
-def foldOnes : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (fold (fun (acc : List Nat) => cons 2 acc) noNats n)
-def mapUp : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (map (fun (x : Nat) => natMul x 3) (upFrom n))
-def bindUp : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (bind (upFrom n) (fun (x : Nat) => cons x (cons 10 noNats)))
-def filterUp : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (filter (fun (x : Nat) => natLe x 2) (upFrom n))
+def upFrom : (n : Nat) -> List Nat := fun (n : Nat) => unfold (fun (k : Nat) => map (fun (j : Nat) => pair k j) (bind (addFits k 1) (fun (w : AddFits k 1) => some (natAdd k 1 w)))) n 1
+-- At seed 3 the step overflows and gives none, so the list stops.
+def upTrap : (n : Nat) -> List Nat := fun (n : Nat) => unfold (fun (k : Nat) => flagIf (natEq k 3) (map (fun (j : Nat) => pair k j) (bind (addFits 18446744073709551615 1) (fun (w : AddFits 18446744073709551615 1) => some (natAdd 18446744073709551615 1 w)))) (map (fun (j : Nat) => pair k j) (bind (addFits k 1) (fun (w : AddFits k 1) => some (natAdd k 1 w))))) n 1
+def foldOnes : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) (fold (fun (acc : List Nat) => cons 2 acc) noNats n)
+def mapUp : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) (map (fun (x : Nat) => option 0 (fun (y : Nat) => y) (bind (addFits x x) (fun (w : AddFits x x) => some (natAdd x x w)))) (upFrom n))
+def bindUp : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) (bind (upFrom n) (fun (x : Nat) => cons x (cons 10 noNats)))
+def filterUp : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) (filter (fun (x : Nat) => natLe x 2) (upFrom n))
 def trapHead : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => x) 0 (upTrap n)
-def trapSum : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (upTrap n)
--- The test of item 3 traps.
-def filterTrap : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => natAdd x acc) 0 (filter (fun (x : Nat) => flagIf (natEq x 3) (natEq (natAdd 18446744073709551615 1) 0) (natLe x 5)) (upFrom n))
--- The result of F for item 2 has a trap tail.
-def bindTrap : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => x) 0 (bind (upFrom n) (fun (x : Nat) => flagIf (natEq x 2) (fold (fun (o : List Nat) => o) noNats (natAdd 18446744073709551615 1)) (cons x noNats)))
-def addrSum : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (index : Nat) (acc : Nat) => natAdd index acc) (fold (fun (s : Addr) => addrStep 5 s) addrRoot n)
--- The last addrStep has a trapped rest.
-def addrTrap : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (index : Nat) (acc : Nat) => index) (fold (fun (s : Addr) => addrStep 5 s) (addrStep 7 (fold (fun (s : Addr) => s) addrRoot (natAdd 18446744073709551615 1))) n)
+def trapSum : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) (upTrap n)
+-- The test of item 3 overflows and gives no.
+def filterTrap : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits x a) (fun (w : AddFits x a) => some (natAdd x a w)))) (some 0) (filter (fun (x : Nat) => flagIf (natEq x 3) (option (natEq 1 0) (fun (s : Nat) => natEq s 0) (bind (addFits 18446744073709551615 1) (fun (w : AddFits 18446744073709551615 1) => some (natAdd 18446744073709551615 1 w)))) (natLe x 5)) (upFrom n))
+-- The result of F for item 2 overflows and gives the empty list.
+def bindTrap : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (x : Nat) (acc : Nat) => x) 0 (bind (upFrom n) (fun (x : Nat) => flagIf (natEq x 2) (option noNats (fun (s : Nat) => cons s noNats) (bind (addFits 18446744073709551615 1) (fun (w : AddFits 18446744073709551615 1) => some (natAdd 18446744073709551615 1 w)))) (cons x noNats)))
+-- A Size spine: each szS is one recursive field.
+def sizeSum : (n : Nat) -> Option Nat := fun (n : Nat) => fold (some 0) (fun (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits 5 a) (fun (w : AddFits 5 a) => some (natAdd 5 a w)))) (fold (fun (s : Size) => szS s) sz0 n)
+-- The base overflows and gives sz0.
+def sizeTrap : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (acc : Nat) => option 0 (fun (y : Nat) => y) (bind (addFits acc 1) (fun (w : AddFits acc 1) => some (natAdd acc 1 w)))) (fold (fun (s : Size) => szS s) (option sz0 (fun (k : Nat) => szS sz0) (bind (addFits 18446744073709551615 1) (fun (w : AddFits 18446744073709551615 1) => some (natAdd 18446744073709551615 1 w)))) n)
+-- An Addr spine: each addrStep is one recursive field (graft-lang domain).
+def addrSum : (n : Nat) -> Option Nat := fun (n : Nat) => fold (some 0) (fun (index : Nat) (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits index a) (fun (w : AddFits index a) => some (natAdd index a w)))) (fold (fun (s : Addr) => addrStep 5 s) addrRoot n)
+-- The base overflows and gives addrRoot.
+def addrTrap : (n : Nat) -> Nat := fun (n : Nat) => fold 0 (fun (index : Nat) (acc : Nat) => option 0 (fun (y : Nat) => y) (bind (addFits acc 1) (fun (w : AddFits acc 1) => some (natAdd acc 1 w)))) (fold (fun (s : Addr) => addrStep 5 s) (option addrRoot (fun (k : Nat) => addrStep 7 addrRoot) (bind (addFits 18446744073709551615 1) (fun (w : AddFits 18446744073709551615 1) => some (natAdd 18446744073709551615 1 w)))) n)
+
+-- Retain the seed gate's small and overflow-boundary input cases.
+def foldThree : Path (Option Nat) (foldOnes 3) (some 6) := refl
+def mapThree : Path (Option Nat) (mapUp 3) (some 12) := refl
+def bindThree : Path (Option Nat) (bindUp 3) (some 36) := refl
+def filterFive : Path (Option Nat) (filterUp 5) (some 3) := refl
+def headFive : Path Nat (trapHead 5) 1 := refl
+def sumFive : Path (Option Nat) (trapSum 5) (some 3) := refl
+def sumTwo : Path (Option Nat) (trapSum 2) (some 3) := refl
+def filterTwo : Path (Option Nat) (filterTrap 2) (some 3) := refl
+def filterOverflowFive : Path (Option Nat) (filterTrap 5) (some 12) := refl
+def bindFive : Path Nat (bindTrap 5) 1 := refl
+def sizeThree : Path (Option Nat) (sizeSum 3) (some 15) := refl
+def sizeZero : Path Nat (sizeTrap 0) 0 := refl
+def sizeTwo : Path Nat (sizeTrap 2) 2 := refl
+def addrThree : Path (Option Nat) (addrSum 3) (some 15) := refl
+def addrZero : Path Nat (addrTrap 0) 0 := refl
+def addrTwo : Path Nat (addrTrap 2) 2 := refl

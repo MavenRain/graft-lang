@@ -1,0 +1,3 @@
+-- Wrong path endpoint for the Code refactoring equivalence codeAssoc.
+def badCodePath : Path Code (codeNode (codeNode codeLeaf codeLeaf) codeLeaf) codeLeaf :=
+  fun (i : I) => codeAssoc codeLeaf codeLeaf codeLeaf i

@@ -1,3 +1,3 @@
 -- The check accepts this program, but the fold gives a function value at
 -- run time. `langc ir` must refuse it with REFUSE_RUNTIME_CLOSURE.
-def bad : (n : Nat) -> Nat := fun (n : Nat) => (fold (fun (g : (x : Nat) -> Nat) => fun (x : Nat) => g (natAdd x 1)) (fun (x : Nat) => x) n) 0
+def bad : (n : Nat) -> Nat := fun (n : Nat) => (fold (fun (g : (x : Nat) -> Nat) => fun (x : Nat) => g (option 0 (fun (y : Nat) => y) (bind (addFits x 1) (fun (w : AddFits x 1) => some (natAdd x 1 w))))) (fun (x : Nat) => x) n) 0

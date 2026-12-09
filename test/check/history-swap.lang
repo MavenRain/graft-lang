@@ -1,0 +1,3 @@
+-- REFUSE_HISTORY_WRITE: an add with the operands in the other order (the rule is strict).
+state State := makeState (held : Nat) history (earned : Nat)
+def bump : State -> Option State := fun (s : State) => bind (addFits 1 (earned s)) (fun (w : AddFits 1 (earned s)) => some (makeState (held s) (natAdd 1 (earned s) w)))

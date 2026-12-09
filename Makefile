@@ -1,4 +1,6 @@
-# Builds the tcc-wasm kit with TinyCC. See README.md.
+# Builds the graft-lang kernel on the tcc-wasm host with TinyCC. S2 ports
+# the Cubical TT kernel and R1 no-trap checker from notary-lang 1bcab14.
+# See README.md.
 TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
@@ -7,11 +9,13 @@ FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c 
 TARGET = src/wasm.c
 SRC = src/main.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
+PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
+NOTRAP_TOOL = test/notraptool.c
 HEADERS = $(wildcard src/*.h src/front/*.h)
 
 .PHONY: build check check-clang clean probe-sqlite
 
-build: build/langc build/fronttool
+build: build/langc build/fronttool build/pathtool build/notraptool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -24,10 +28,13 @@ build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/fronttool $(FRONT_TOOL)
 
-check-clang: build/domain.c
-	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
-	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
-	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
+build/pathtool: $(PATH_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/pathtool $(PATH_TOOL)
+
+build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/notraptool $(NOTRAP_TOOL)
 
 # The SQLite amalgamation probe of slice S1. PIN gives the SQLite version.
 SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
@@ -47,10 +54,18 @@ probe-sqlite: build/probe/sqlite-probe
 	[ "$$status" -eq 0 ] || exit "$$status"; \
 	case "$$out" in "PROBE OK "*" foreign_keys 1") ;; *) exit 1 ;; esac
 
-check: build/langc build/fronttool build/probe/sqlite-probe check-clang
+check-clang: build/domain.c
+	$(CC) $(CLANG_FLAGS) $(SRC) build/domain.c
+	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
+	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
+	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
+
+check: build/langc build/fronttool build/pathtool build/notraptool build/probe/sqlite-probe check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool
+	build/pathtool
 
 clean:
 	rm -rf build

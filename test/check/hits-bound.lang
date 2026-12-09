@@ -1,0 +1,2 @@
+-- Indexed Hits bound mismatch (Q-S1-5 (a)): Hits 3 is not Hits 4.
+def badHits : Hits 4 := makeHits 3 250

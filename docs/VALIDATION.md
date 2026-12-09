@@ -1,20 +1,43 @@
 # Validation
 
-Date: 2026-12-08. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
+Date: 2026-12-09. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
-`1.0.39`, SQLite amalgamation `3.54.1`. Host executable: `build/langc` at
-seed commit `4dba639` with slice S1 changes on disk.
+`1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`. Host
+executable: `build/langc` on S1 commit `6613505` with slice S2 changes on
+disk.
 
-`make check` passes: it builds `build/langc`, `build/fronttool` and
-`build/probe/sqlite-probe` with TinyCC, runs Clang syntax and warning
-checks (`-std=c99 -Wall -Wextra -Wswitch-enum -Werror`), runs
-`test/gate.sh`, `test/review.sh` and `build/fronttool`, and checks 10
-examples, 9 parse refusals, 19 check refusals, 32 evals, 10 IR lowerings,
-13 validated Wasm modules, 813 differential cases (0 mismatches), the
-SQLite `3.54.1` probe (`user_version 1`, `tables 6`, `defs 1`,
-`foreign_keys 1`), the dash scan, review regressions and domain regressions
-with zero failures. Under `probe/guard.py`, `make check` ran in 6.929
-seconds (50.9 MB peak RSS; host load average above 10).
+`make check` passes (review run: `graft-lang-work/s2/S2-review-gate.log`;
+initial run: `graft-lang-work/s2/S2-gate.log`): it builds
+`build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool` and
+`build/probe/sqlite-probe` with TinyCC (`-std=c99 -Wall -Werror`), runs
+Clang syntax and warning checks (`-std=c99 -Wall -Wextra -Wswitch-enum
+-Werror`) across all five targets, and runs `test/gate.sh`,
+`test/review.sh`, `build/fronttool` and `build/pathtool`. Counts: 32
+examples (0 failed), 17 parse refusals, 173 check refusals, 10 kit-only
+refusals, 1 time hint, 113 evals, 1 build check, 32 IR lowerings, 6 IR
+refusals, 2 golden IR lowerings, 4 notrap module checks, 10 notrap bad rows
+(including unguarded `div_u`/`rem_u` and `i64.div_s` `0x7F`), 12 spine
+evals, 35 validated and `notraptool`-clean Wasm modules, 2333 differential
+cases with 0 mismatches and 0 traps, the SQLite `3.54.1` probe
+(`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), the dash scan
+(0 U+2013 or U+2014 outside `design/DESIGN.md`), review regressions, domain
+regressions (`build/fronttool`) and path regressions (`build/pathtool`),
+with 0 failures. The review restores the seven shared-expression eval
+rows in `examples/entries.lang` using checked arithmetic. The Wasm grid
+also exercises these entries. `Flag` entry results require Wasm
+multi-value; MVP-only validation correctly refuses those modules.
+
+The S2 slice ports the Cubical TT kernel and R1 no-trap checker (removing
+kit trap sites T-1 to T-10) from `notary-lang` commit `1bcab14` (`Q-S2-1`
+to `Q-S2-6`), adds `def symm` over `sym` (`Q-S2-3 (a)`), adds `div-s.wat`
+(`0x7F`) to `test/notrap/bad/`, reconciles `docs/PLAN.md` section 7 with
+the kernel surface syntax, and upgrades the domain baseline in
+`domain/domain.lang` (`Kind`, `Entry`, `Addr`/`AddrRegion`, `Code` cell
+with `codeAssoc` and `codeSquash`, and `Hits (bound)`) with positive and
+refusal coverage (`examples/codebase.lang`, `examples/equality.lang`,
+`test/check/codebase-path-end.lang`, `test/check/hits-bound.lang`,
+`test/check/domain-name.lang`). `probe/sqlite-probe.c` is untouched and
+`make probe-sqlite` stays green.
 
 The S0 seed review (commit `4dba639`, `graft-lang-work/s0/seed-gate.log`)
 verified the unmodified `tcc-wasm` kit from `lang-template` (`5265a2a`) at

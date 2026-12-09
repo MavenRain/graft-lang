@@ -1,0 +1,4 @@
+-- Rule D-9 (S3): a history field is F t or natAdd (F t) e w. The evidence w
+-- comes from bind (addFits (F t) e) (fun (w : AddFits (F t) e) => ...).
+state State := makeState (held : Nat) history (earned : Nat)
+def bump : State -> Option State := fun (s : State) => bind (addFits (earned s) 1) (fun (w : AddFits (earned s) 1) => some (makeState (held s) (natAdd (earned s) 1 w)))

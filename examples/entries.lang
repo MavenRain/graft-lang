@@ -1,13 +1,16 @@
 -- Entries: first-order Nat and Flag definitions. The target exports them.
-def addPrice : (a : Nat) -> (b : Nat) -> Nat := fun (a : Nat) (b : Nat) => natAdd a b
-def scale : (a k : Nat) -> Nat := fun (a k : Nat) => natMul a k
+def addPrice : (a : Nat) -> (b : Nat) -> Option Nat := fun (a : Nat) (b : Nat) => bind (addFits a b) (fun (w : AddFits a b) => some (natAdd a b w))
+def ratio : (a k : Nat) -> Option Nat := fun (a k : Nat) => map (fun (d : NonZero Nat) => natDiv a d) (nonZero k)
+def remainder : (a k : Nat) -> Option Nat := fun (a k : Nat) => map (fun (d : NonZero Nat) => natMod a d) (nonZero k)
 def discount : (a d : Nat) -> Nat := fun (a d : Nat) => natSub a d
 def cheap : (a : Nat) -> Flag := fun (a : Nat) => natLe a 100
-def square : (n : Nat) -> Nat := fun (n : Nat) => fold (fun (acc : Nat) => natAdd acc n) 0 n
+def square : (n : Nat) -> Option Nat := fun (n : Nat) => fold (fun (acc : Option Nat) => bind acc (fun (a : Nat) => bind (addFits a n) (fun (w : AddFits a n) => some (natAdd a n w)))) (some 0) n
 def pick : (f : Flag) -> (a b : Nat) -> Nat := fun (f : Flag) (a b : Nat) => flagIf f a b
--- Shared values: the lowering shares a value in a block. shareArms uses one value
--- in the two arms of flagIf. shareDeep doubles the value 16 times.
-def dbl : (t : Nat) -> Nat := fun (t : Nat) => natAdd t t
-def shareTwice : (u : Nat) -> Nat := fun (u : Nat) => (fun (t : Nat) => natAdd t t) (natMul u u)
-def shareArms : (u v : Nat) -> Nat := fun (u v : Nat) => (fun (t : Nat) => flagIf (natEq u 0) t (natAdd t 1)) (natMul v v)
-def shareDeep : (u : Nat) -> Nat := fun (u : Nat) => dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl u)))))))))))))))
+-- Shared values: checked arithmetic returns 0 when its evidence is absent.
+-- The lowering must share a value within a block and across branch inputs.
+def addOrZero : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (w : AddFits a b) => natAdd a b w) (addFits a b)
+def mulOrZero : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (w : MulFits a b) => natMul a b w) (mulFits a b)
+def dbl : Nat -> Nat := fun (t : Nat) => addOrZero t t
+def shareTwice : Nat -> Nat := fun (u : Nat) => (fun (t : Nat) => addOrZero t t) (mulOrZero u u)
+def shareArms : (u v : Nat) -> Nat := fun (u v : Nat) => (fun (t : Nat) => flagIf (natEq u 0) t (addOrZero t 1)) (mulOrZero v v)
+def shareDeep : Nat -> Nat := fun (u : Nat) => dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl (dbl u)))))))))))))))
