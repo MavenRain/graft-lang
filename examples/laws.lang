@@ -13,4 +13,4 @@ def firstPair : Eq Nat (first (pair 3 flagYes)) 3 := refl
 def eitherLeft : Eq Nat (either (fun (n : Nat) => n) (fun (n : Nat) => natAdd n 1) leftFour) 4 := refl
 def subFloor : Eq Nat (natSub 3 5) 0 := refl
 def flagTrue : Eq Nat (flagIf (natLe 2 3) 1 0) 1 := refl
-def lotLaw : Eq Nat (lotPrice (makeLot 3 250)) 250 := refl
+def hitsLaw : Eq Nat (hitCount (makeHits 3 250)) 250 := refl

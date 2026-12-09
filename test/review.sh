@@ -14,11 +14,11 @@ test "$(build/langc eval "$tmp/roundtrip.lang" answer)" = 4
 
 # Reducing a closure can expose a constructor with the binder's old name.
 cat >"$tmp/constructor.lang" <<'EOF'
-def constant : Unit -> Color := fun u => red
-def value : Unit -> Color := fun red => constant red
+def constant : Unit -> Kind := fun u => termKind
+def value : Unit -> Kind := fun termKind => constant termKind
 EOF
 normal=$(build/langc eval "$tmp/constructor.lang" value)
-printf 'def value : Unit -> Color := %s\ndef answer : Nat := fold 1 2 3 (value unit)\n' "$normal" >"$tmp/roundtrip.lang"
+printf 'def value : Unit -> Kind := %s\ndef answer : Nat := fold 1 2 3 (value unit)\n' "$normal" >"$tmp/roundtrip.lang"
 test "$(build/langc eval "$tmp/roundtrip.lang" answer)" = 1
 
 # A generated eta binder must also print as a source identifier.

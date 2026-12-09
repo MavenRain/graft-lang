@@ -119,7 +119,7 @@ got=$(build/langc eval test/ir/lazy.lang lazy 3 2>&1) || true
 [ "$got" = "3" ] || { echo "FAIL lazy.lang: want 3, got $got"; fail=$((fail + 1)); }
 build/langc ir test/ir/lazy.lang > /dev/null || { echo "FAIL lazy.lang: ir"; fail=$((fail + 1)); }
 for want in "foldOnes 3:6" "mapUp 3:18" "bindUp 3:36" "filterUp 5:3" "trapHead 5:1" "trapSum 5:trap" "trapSum 2:3" \
-  "filterTrap 2:3" "filterTrap 5:trap" "bindTrap 5:1" "stackSum 3:15" "stackTrap 0:7" "stackTrap 2:5"; do
+  "filterTrap 2:3" "filterTrap 5:trap" "bindTrap 5:1" "addrSum 3:15" "addrTrap 0:7" "addrTrap 2:5"; do
   call=${want%%:*}
   got=$(build/langc eval test/ir/spine.lang ${call% *} ${call#* } 2>"$tmp/err") || true
   want_err=""
@@ -179,6 +179,15 @@ echo "differential: $cases cases, $mismatches mismatches"
 # A Flag argument larger than 1 traps (langc eval refuses it with EVAL_ARGS).
 got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "trap" ] || { echo "FAIL wasm pick 2 4 9: want trap, got $got"; fail=$((fail + 1)); }
+# The SQLite probe: the engine builds with TinyCC, and the schema draft of
+# docs/PLAN.md section 3 keeps one row in each table.
+status=0
+got=$(build/probe/sqlite-probe "$tmp/graft.db" 2>&1) || status=$?
+case "$status:$got" in
+  "0:PROBE OK "*" foreign_keys 1") echo "sqlite: $got" ;;
+  *) echo "FAIL sqlite-probe: exit $status, $got"; fail=$((fail + 1)) ;;
+esac
+
 rm -rf "$tmp"
 
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

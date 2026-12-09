@@ -7,9 +7,9 @@ codebase is one SQLite database of typed, checked definitions. Each
 definition has the hash of its syntax tree as its key. Text files are an
 input format and an export view.
 
-It comes from lang-template with the tcc-wasm host (TinyCC). Status: S0
-seed. `docs/PLAN.md` holds the rulings, the readings, the slices and the
-open questions.
+It comes from lang-template with the tcc-wasm host (TinyCC). Status: S1
+complete (milestone M0 in progress). `docs/PLAN.md` holds the rulings, the
+readings, the slices and the open questions.
 
 ## When to use graft-lang (draft)
 
@@ -27,10 +27,10 @@ open questions.
 - `docs/PLAN.md`: the rulings, the readings, the slices and the open
   questions.
 - `AGENTS.md`: how an agent uses the language (draft).
-- `SPEC.md`: the specification. Fill each section.
+- `SPEC.md`: the specification (draft at slice S1).
 - `formers/FORMERS.md`: the type formers. `formers/tcc-wasm.md` gives their
   status on the tcc-wasm host.
 - `probe/CAPABILITY.md`: the host probe.
 - `docs/STATUS.md` and `docs/VALIDATION.md`: the status and the gate results.
-- `docs/host/README.md`: how to build and test the host kit, and how to
-  replace the sample domain in `domain/`.
+- `docs/host/README.md`: how to build and test the host kit;
+  `domain/README.md` documents the S1 domain baseline.

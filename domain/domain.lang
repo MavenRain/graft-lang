@@ -1,21 +1,21 @@
--- Sample domain. Replace it with your design. See domain/README.md.
+-- Domain baseline of slice S1: stand-in families. See domain/README.md.
 -- Each family, constructor, field and def name here becomes a core name
 -- (rule R4). Only this file can declare a family (rule R1).
-family Color := red | green | blue
-family Item := makeItem (itemColor : Color) (itemPrice : Nat) (itemCount : Nat)
-family Stack := bottom | push (top : Nat) (rest : Stack)
--- A tree: a fold over a tree that exists at run time is a HOST-LIMIT.
-family Tree := tip | fork (forkLeft : Tree) (forkRight : Tree)
--- An indexed family (former F15): `Lot 3` is a lot of size 3.
-family Lot (size : Nat) := makeLot (lotPrice : Nat)
+family Kind := termKind | typeKind | testKind
+family Entry := makeEntry (entryKind : Kind) (entrySize : Nat) (entryUses : Nat)
+family Addr := addrRoot | addrStep (stepIndex : Nat) (stepRest : Addr)
+-- A code tree: a fold over a tree that exists at run time is a HOST-LIMIT.
+family Code := codeLeaf | codeNode (nodeLeft : Code) (nodeRight : Code)
+-- An indexed family (former F15): `Hits 3` is a result with the bound 3.
+family Hits (bound : Nat) := makeHits (hitCount : Nat)
 
-def lineTotal : (item : Item) -> Nat :=
-  fun (item : Item) => natMul (itemPrice item) (itemCount item)
-def isRed : (color : Color) -> Flag :=
-  fun (color : Color) => fold flagYes flagNo flagNo color
-def total : (items : List Item) -> Nat :=
-  fun (items : List Item) => fold (fun (item : Item) (acc : Nat) => natAdd (lineTotal item) acc) 0 items
-def redTotal : (items : List Item) -> Nat :=
-  fun (items : List Item) => total (filter (fun (item : Item) => isRed (itemColor item)) items)
-def depth : (s : Stack) -> Nat :=
-  fun (s : Stack) => fold 0 (fun (top : Nat) (rest : Nat) => natAdd rest 1) s
+def entryWeight : (entry : Entry) -> Nat :=
+  fun (entry : Entry) => natMul (entrySize entry) (entryUses entry)
+def isTerm : (kind : Kind) -> Flag :=
+  fun (kind : Kind) => fold flagYes flagNo flagNo kind
+def codeWeight : (entries : List Entry) -> Nat :=
+  fun (entries : List Entry) => fold (fun (entry : Entry) (acc : Nat) => natAdd (entryWeight entry) acc) 0 entries
+def termWeight : (entries : List Entry) -> Nat :=
+  fun (entries : List Entry) => codeWeight (filter (fun (entry : Entry) => isTerm (entryKind entry)) entries)
+def addrDepth : (a : Addr) -> Nat :=
+  fun (a : Addr) => fold 0 (fun (index : Nat) (below : Nat) => natAdd below 1) a

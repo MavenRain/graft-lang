@@ -17,11 +17,11 @@ entries shareDeep 3 => 196608
 formers picked => 5
 formers right => 1
 formers xs => cons 1 (cons 2 (cons 3 nil))
-inventory stockTotal => 70
-inventory stockRed => 30
-inventory pileDepth => 2
-inventory lot => makeLot 3 250
-inventory lotCost => 250
+codebase listingWeight => 70
+codebase listingTerm => 30
+codebase siteDepth => 2
+codebase hits => makeHits 3 250
+codebase hitTotal => 250
 sigma offer => pack 1200 refl
 equality moved => fun P => fun u => u
 universes Endo => (A : Type 0) -> (x : A) -> A

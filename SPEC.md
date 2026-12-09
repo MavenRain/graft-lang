@@ -1,116 +1,352 @@
 # graft-lang specification (draft)
 
-Status: draft before milestone M0. `graft-lang` is a working name.
-
-Fill each section. The quoted line under each heading says what to write
-there. Delete the quoted line when the section is complete.
+Status: draft at slice S1 (before milestone M0). `graft-lang` is the language
+name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
 
-> Write here: what one program describes, what the compiler checks, and what
-> it writes. Name the host and the target. Say that the core types and core
-> operations are only those of `design/DESIGN.md`.
+graft-lang is a cubical type theory domain-specific language for codebase
+rewriting with a stored embedding model (`embed`) and a checked fast apply
+model (`apply` as `hcomp`). One program defines typed codebase terms,
+queries and rewrite steps over a content-addressed codebase database. The
+compiler checks every definition against the cubical type system, enforces
+the no-trap rule R1 (no program that can cause a runtime error or trap
+typechecks, once S2 removes kit trap paths T-1 to T-10), checks cubical
+boundary and type-class morphism laws L1 to L5, and refuses user-declared
+families, axioms and general recursion.
 
-graft-lang is a language for <the domain>. Its type formers are F1 to F15 of
-`formers/FORMERS.md`. Its core data types and core operations are only the
-types and operations of `design/DESIGN.md` (the design).
+The host is the `tcc-wasm` kit compiled by TinyCC (`PIN`), paired with the
+SQLite `3.54.1` codebase database (`graft.db`, R5, ruling `Q-S1-6 (a)`) and
+two local models of at most 3 GB each (R4, ruling `Q-S1-10 (a)`). The
+selected run targets (T1) are WebAssembly MVP modules (`--wasm`), JS ES
+modules (`--esm`) and JSON transactions (`--txn`). The selected proof forms
+(T2) are RISC-V zkVM ELF64 (`--riscv` for SP1 v6.3.1, ruling `Q-S1-7 (a)`)
+and chain-agnostic EVM anchor bytecode (`--evm`, ruling `Q-S1-8 (a)`).
+Native C99 unit and Lean 4 export are not selected (`design/DESIGN.md`
+section 5).
+
+Its type formers are F1 to F15 of `formers/FORMERS.md`, read as cell monads
+and duals (cocells) in Cubical TT (`docs/PLAN.md` section 4). Its core data
+types and core operations are only the types and operations of
+`design/DESIGN.md` (the design); `List` and `Nat` come from the type
+formers R2, not from the base signature.
 
 ## 2. Programs
 
-> Write here: the form of a program and the refusal list. Copy the host
-> forms from `formers/tcc-wasm.md`. Add each fixed first definition that the
-> domain needs (for example a size parameter).
-
-A program is a sequence of definitions:
+A program is a sequence of top-level definitions in one source file:
 
 ```
 def NAME : TYPE := TERM
 ```
 
-The compiler refuses these host forms in a program: <the list from
-`formers/tcc-wasm.md`>. It also refuses a definition that uses a core name or
-a prelude name. Thus a program cannot add a data type, an unproved fact or
-general recursion. Recursion comes only from `fold` and `unfold` (F6, F7).
-The compiler writes the target; a program cannot.
+Line comments start with `--`. Lambdas have the form `fun (x : A) => t`.
+The kit has no text type. Because `langc` takes one file with no `import`
+(`probe/CAPABILITY.md` section 2), definitions appear in dependency order
+until S3 adds the database CLI (`langc add` and `langc export`).
+
+The compiler enforces these refusal rules from `docs/host/README.md` (lines
+68 to 73):
+
+| Rule | Code | The compiler refuses |
+|---|---|---|
+| R1 | `REFUSE_DATA` | a `family` declaration in a program |
+| R2 | `REFUSE_AXIOM` | an `axiom` declaration |
+| R3 | `REFUSE_REC` | `def rec`, or a definition that refers to itself or to a later definition |
+| R4 | `REFUSE_NAME` | a core name, a domain name, a reserved name or a repeated name as a new definition |
+
+Thus a program cannot add a data type, an unproved fact or general
+recursion. Recursion comes only from `fold` and `unfold` (F6, F7). The
+lowering also refuses two HOST-LIMIT forms: `REFUSE_RUNTIME_CLOSURE` (a
+function value at run time) and `REFUSE_RUNTIME_TREE` (a fold over a
+run-time value of a family with two or more recursive fields). In S2,
+graft-lang adds `REFUSE_TRAP` (removing kit trap paths T-1 to T-10 under
+graft-lang R1) and `REFUSE_CELL` (row CM cell-monad check under R2).
+
+The domain requires no fixed first definition in S1. The retrieval count `k`
+of `top_k` is a static bound in the type (ruling `Q-S1-5 (a)`), and the
+frontier proposal (`Code -> Partial phi Code`) is an explicit typed input
+supplied by the caller (reading M5, ruling `Q-S1-3 (a)`). The compiler
+writes every target output; a program cannot perform raw I/O.
 
 ## 3. Type formers
 
-> Write here: only the deviations from the formers. Do not copy the forms.
-> Give each former whose status in `formers/tcc-wasm.md` is not DONE, and the
-> open item (section 9) that records it.
-
 The type formers are F1 to F15 of `formers/FORMERS.md`. This language uses
-the tcc-wasm column of the realization matrix. `formers/tcc-wasm.md` gives
-the host form of each former.
+the `tcc-wasm` column of the realization matrix. `formers/tcc-wasm.md`
+gives the host form of each former. In S2, the Cubical TT kernel port adds
+interval `I`, face formulas `F`, `Partial`, `Path`, `PathP`, `hcomp`,
+`hfill`, `transp` and `Glue`, and enforces the cell monad and cocell
+reading (`docs/PLAN.md` section 4).
 
 | ID | Status on tcc-wasm | Effect on this language | Open item |
 |---|---|---|---|
-| | | | |
+| F15 | PARTIAL: only `domain/domain.lang` declares an indexed family; a constructor takes indices first; no field type refers to an index; the index erases on Wasm | `Hits (bound)` in S1 and static-bound `top_k` (`Q-S1-5`) rely on indices. Final host representation of indexed base types is not ruled until S4 | O18 |
+| F6 | DONE with HOST-LIMIT: a fold over a run-time value with two or more recursive fields refuses with `REFUSE_RUNTIME_TREE` | `Code` ASTs are branching trees. Run-time representation and traversal of `Code` are not ruled until S4 | O18 |
+| F9 | DONE with HOST-LIMIT: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | Compiled target entries stay first order; lambdas appear directly as eliminator arguments | none |
+| F12, F13 | DONE: `Eq` with `refl`, `symm`, `trans`, `transport` and `cong`; the host kit has no `Path` (`probe/CAPABILITY.md` section 9) | S2 ports the Cubical TT kernel for `Path`, `Partial` and `hcomp`. The relation of `Eq` to `Path` is not ruled until S2 | O14 |
+| R2 (CM) | NOT IN KIT: the seed kit does not yet check the cell monad restriction (`REFUSE_CELL`) or guarded cocells | S2 adds the cell monad and cocell check (`docs/PLAN.md` section 4) | O15 |
+
+One deviation from graft-lang R1: `formers/tcc-wasm.md` (line 10) keeps the
+trap flags of erased proofs on Wasm. Graft-lang R1 removes all ten kit trap
+paths T-1 to T-10 and deletes the trap flag lane in S2 (`docs/PLAN.md`
+section 2; O12, O13).
 
 ## 4. Structures
 
-> Write here: the carriers of Monad (F5), fold and unfold (F6, F7) and
-> filter (F8) that the design uses. Name each carrier that the host does not
-> give.
-
-- **Monad**: `pure`, `map`, `bind` on <carriers>.
-- **Algebra**: `fold` on <carriers>. `unfold` on <carriers>, or the reason
-  that there is no `unfold`.
-- **Filterable**: `filter` on <carriers>.
+- **Monad** (F5): `pure`, `map` and `bind` on `Option`, `Sum E` and `List`
+  (all three provided by the host kit). The design uses `List` for codebase
+  ranges and retrieval outputs, and `Option` / `Sum` for total error values
+  under R1 (database and transport faults, E-3 and E-4). The host does not
+  yet provide the quotient cell monad structure for `Code` (path
+  constructors for registered refactoring equivalences, M1 and L5; planned
+  for S2, O15).
+- **Algebra** (F6, F7): `fold` on `Nat`, `List` and domain families (`Kind`,
+  `Entry`, `Addr`, and closed `Code` at compile time; run-time `Code` trees
+  hit `REFUSE_RUNTIME_TREE`, O18). `unfold` into `List` with a `Nat` step
+  limit (provided by the host kit). Dual guarded observation (cocells) is
+  not in the host kit and is planned for S2 (O15).
+- **Filterable** (F8): `filter` on `Option` and `List` (provided by the
+  host kit; used in baseline `termWeight` and retrieval filtering).
 
 ## 5. Core types
 
-> Write here (DOMAIN SLOT): only the types of `design/DESIGN.md`. Give each
-> type its meaning in the design and its definition in host forms. Mark each
-> definition that a probe fact forces with "probe-forced".
+The table below lists only the types of `design/DESIGN.md` (sections 2, 3
+and 5). `List` and `Nat` come from R2. Under ruling `Q-S1-11 (b)`, S1
+replaces the kit sample domain in `domain/domain.lang` with five same-shape
+stand-in families (`Kind`, `Entry`, `Addr`, `Code`, `Hits (bound)`) so the
+seed gate counts hold; S2 gives them cubical types and S4 adds the full
+base signature.
 
 | Type | Meaning (design section) | Definition |
 |---|---|---|
-| | | |
+| `I` | Cubical interval with endpoints `0` and `1` (section 2, Methodology) | Probe-forced: absent from kit (`probe/CAPABILITY.md` section 9); Cubical TT primitive ported in S2 (O14) |
+| `F` | Face formula (cofibration `phi` describing an edit region; section 2, Fast apply) | Ruled `Q-S1-2 (a)`: finite set of canonical AST addresses. S1 stand-in: `family Addr` (`domain/domain.lang:6`). Cubical `F` ported in S2 (O2, O14) |
+| `Partial phi A` | Partial element defined on faces where `phi = 1` (section 2, Fast apply) | Probe-forced: absent from kit (`probe/CAPABILITY.md` section 9); Cubical TT primitive ported in S2 (O14) |
+| `Path A x y` | Path type `(i : I) -> A` with endpoint equations (section 2, Methodology) | Probe-forced: `Path` is `NAME_UNKNOWN` in kit (`probe/CAPABILITY.md` section 9; kit has `Eq` only); ported in S2 (O14) |
+| `Code` | Code fragments; quotient cell monad with refactoring paths (section 2, Semantic domain; M1) | Ruled `Q-S1-1 (a)`: `graft-lang` definitions only in v1. S1 stand-in: `family Code` (`domain/domain.lang:8`, with `Kind` and `Entry`). Probe-forced: only `domain/domain.lang` declares families (`REFUSE_DATA`), and run-time trees hit `REFUSE_RUNTIME_TREE` (O1, O18) |
+| `Codebase` | Modular collection of definitions with cubical structure (section 2, Semantic domain; section 3) | Ruled M4 and `Q-S1-6 (a)`: SQLite database `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`; S1 schema draft in `probe/sqlite-probe.c`). Host language type in S3/S4 (O6, O17, O18) |
+| `Meaning` | Semantic denotation type for code (section 2, Semantic domain) | Ruled `Q-S1-1 (a)`: typed core denotation of `graft-lang`. Host form in S2/S4 (O1, O18) |
+| `Vec` | Embedding vector space with inner product (section 2, Semantic domain) | Ruled M3: 768 signed 16-bit fixed-point components (1536 bytes in `vectors.vec`, L2-normalized on host). Probe-forced: kit has u64 `Nat` only and no floating point (`probe/CAPABILITY.md` section 4; O3, O18) |
+| `Real` | Codomain of `sim` (written as the reals in section 2, Semantic domain) | Ruled M3: exact signed 64-bit integer dot product (magnitude at most `768 * 2^30 < 2^40`). Final base name settled in `Q-S4-1` (O3, O18) |
+| `Name` | Namespace and name metadata mapped to definition hashes (section 3, Codebase database) | S1 `names` table (`namespace`, `name`, `hash`) in `probe/sqlite-probe.c`. Inclusion as a base language type settled in `Q-S4-1` (O18) |
 
 ## 6. Core operations
 
-> Write here (DOMAIN SLOT): only the operations of `design/DESIGN.md`. Give
-> each operation its type and its meaning in the design.
+The table below lists only the operations of `design/DESIGN.md` section 2
+(plus cubical composition primitives required by `apply` and laws L1 to
+L5). S1 keeps the five baseline definitions (`entryWeight`, `isTerm`,
+`codeWeight`, `termWeight`, `addrDepth`) in `domain/domain.lang` under
+ruling `Q-S1-11 (b)`; S4 implements the base signature operations without
+models and S5 connects the host models.
 
 | Operation | Type | Meaning (design section) |
 |---|---|---|
-| | | |
+| `mu` | `Code -> Meaning` | Core evaluator / semantic denotation; type-class morphism for all algebraic structure (section 2, Semantic domain; ruled `Q-S1-1 (a)`) |
+| `embed` | `Code -> Vec` | Stored embedding lookup under `(def_hash, model_hash)` from the canonical `langc fmt` normal form; no model call at run time (section 2, Semantic domain; section 3; ruled M1) |
+| `sim` | `Vec -> Vec -> Real` | Exact 64-bit integer dot product over 768 int16 components; no float on any target (section 2, Semantic domain; ruled M3) |
+| `range` | `Codebase -> List Code` | Collection of definitions stored in a codebase; used inside `retrieve` (section 2, Retrieval; exact signature in `Q-S4-1`, O18) |
+| `top_k` | `(k : Nat) -> (Code -> Real) -> List Code -> Hits k` (draft) | Bounded top-`k` selection with static `k` in the type (`Q-S1-5 (a)`) and hash-order tie break (M3); S1 stand-in `family Hits (bound : Nat)` (section 2, Retrieval; O5, O18) |
+| `retrieve` | `(q : Code) -> (cb : Codebase) -> List Code` (bounded by static `k`) | `top_k (fun c => sim (embed q) (embed c)) (range cb)` (section 2, Retrieval; `Q-S1-5 (a)`) |
+| `apply` | `(c : Code) -> (s : Partial phi Code) -> Code` | Cubical open-box filling `hcomp (fun i => s) c`; host model output is a candidate checked against both boundary equations, with deterministic splice fallback (section 2, Fast apply; section 3; ruled M2) |
+| `rewrite` | `(q : Code) -> (cb : Codebase) -> Codebase` | Retrieves candidate sites, accepts caller frontier proposal `Code -> Partial phi Code` (M5), fills via `apply`, and commits one atomic database transaction (section 2, Retrieval; ruled M4) |
+| `hcomp`, `hfill`, `compPath`, `transp`, `Glue` | Cubical TT primitives | Open-box filling, filler path, path composition, transport and univalence glueing for refactoring paths (section 2, Methodology, Fast apply, Univalence; ported in S2) |
+
+Laws checked by the compiler and law suite (S6, `docs/PLAN.md` section 7):
+
+- L1 (path preservation of `embed`): `p : Path Code c c' |- Path Vec (embed c) (embed c')`, enforced by computing the stored vector on the canonical `langc fmt` normal form (M1).
+- L2 (boundary equations of `apply`): on `phi = 1` the result equals the snippet `s`; off `phi` the result equals the original `c`, enforced by boundary check and deterministic splice fallback (M2).
+- L3 (type-class morphism): `mu . rewrite = rewrite_Meaning . mu`.
+- L4 (rewrite composition): sequential rewrites compose by `compPath`.
+- L5 (univalence and refactoring): registered refactoring equivalences induce paths in `Code`, backed by built-in verified equivalences and user `Path` or `Glue` proof terms (ruling `Q-S1-4 (a)`).
 
 ## 7. Target and instance encoding
 
-> Write here: what the compiler writes. For a JSON target, give the instance
-> rule and the encoding table. For a contract target, give the storage, the
-> entries and the guards. Say how each proof erases.
+An instance is a top-level definition whose type is a data type (F14). In
+the S1 kit, `langc build PROG -o OUT` compiles first-order `Nat` and `Flag`
+entries to exported functions in one WebAssembly MVP module (`test/gate.sh`
+validates 13 modules). Types and universes erase on Wasm. Proof contents
+erase completely; in the seed kit their lazy trap flags remain until S2
+removes kit trap paths T-1 to T-10 under R1.
 
-An instance is a top-level definition whose type is a data type (F14).
+Per `design/DESIGN.md` section 5 and reading M6 (`docs/PLAN.md` section 8),
+slices S7 to S9 implement five targets:
+
+- T1 `--wasm`: WebAssembly MVP module with zero trap opcodes; `embed`
+  vectors and `apply` candidates enter as inputs or host imports.
+- T1 `--esm`: JS ES module using `BigInt` words with zero `throw`
+  statements.
+- T1 `--txn`: one JSON transaction document carrying new definition hashes,
+  name repoints, codebase root hash and check counts; `langc` applies it
+  atomically to `graft.db` (M4).
+- T2 `--riscv`: static RV64IM ELF64 for SP1 v6.3.1 with its six pinned
+  syscalls (`Q-S1-7 (a)`), running deterministic hashing, `top_k` over stored
+  vectors and the fill boundary check with model outputs as witnesses.
+- T2 `--evm`: chain-agnostic EVM anchor bytecode (`Q-S1-8 (a)`) with
+  fixed-size storage slots anchoring codebase root hashes and name repoints
+  and total ABI error return data.
 
 | Type | Encoding |
 |---|---|
-| | |
+| `Nat` | Unsigned 64-bit integer (`i64` on Wasm, `BigInt` in ESM); S2 removes overflow trap under `Q-S2-1` (O12) |
+| `Flag` | 1-bit tag word (`0` = `flagNo`, `1` = `flagYes`); S2 replaces Wasm `flag_guard` trap with total decode (T-5) |
+| `Prod`, `Sum`, `Option`, `List`, domain families | Linear-memory heap block with tag word 0 and field words (S2 drops the trap-flag lane, T-2, and proves static heap bounds, T-4) |
+| `Vec` | 1536-byte fixed blob of 768 signed 16-bit fixed-point integers (`vectors.vec` in `graft.db`; M3) |
+| `Real` | Exact signed 64-bit integer dot product (M3; no float on any target) |
+| `Code`, `Codebase` | 32-byte definition hashes and canonical AST blobs in `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`); `--txn` encodes updates as one JSON object |
+| `Eq`, `Path`, `PathP`, `Glue` proofs | Erased completely at run time after S2 deletes proof trap flags (T-2) |
+| Anchor state (`--evm`) | Fixed storage slots for 32-byte codebase root hash and name repoint entries (S9, `Q-S1-8 (a)`) |
 
 ## 8. Host and target
 
-> Write here: the host, its pinned commit (`PIN`), the facts from
-> `probe/CAPABILITY.md` that set the design, and the check that the compiler
-> runs on its output (for example the axiom report).
+The host is TinyCC. `PIN` records the pinned toolchain: TinyCC
+`0.9.28rc 2026-09-04 mob@0fb54300` (AArch64 Darwin), Node `v23.10.0`,
+`wasm-validate 1.0.39` and `wasm-objdump 1.0.39`. The repository was seeded
+from `lang-template` commit `5265a2a` (`graft-lang` seed commit `4dba639`).
+
+The codebase database engine (R5, `Q-S1-6 (a)`) is the SQLite amalgamation
+`3.54.1` vendored in `vendor/sqlite/` (copied from `notary-lang` commit
+`2f8bab8`, verified by SHA-256). TinyCC compiles `vendor/sqlite/sqlite3.c`
+in one job (0.123 s, 14.0 MB under `probe/guard.py`, `probe/CAPABILITY.md`)
+with `SQLITE_FLAGS` of `Makefile` (listed in `PIN`).
+`-DSQLITE_DISABLE_INTRINSIC` is required so TinyCC on AArch64 avoids
+`__uint128_t`. `make probe-sqlite` builds and runs `probe/sqlite-probe.c`,
+which creates the 6 schema draft tables (`defs`, `refs`, `names`, `checks`
+with `checker_hash`, `vectors`, `txlog`), verifies `PRAGMA user_version =
+1` and `PRAGMA foreign_keys = ON` across close and reopen, verifies
+negative controls (short hashes, text hashes, dangling foreign keys, wrong
+vector length), and prints `PROBE OK sqlite 3.54.1 user_version 1 tables 6
+defs 1 foreign_keys 1`.
+
+The two host models (R4, each at most 3 GB on disk; card licenses read via
+WebFetch on 2026-12-08 under `Q-S1-10 (a)`):
+
+- Embed (M1): `hf.co/brandtcormorant/CodeRankEmbed-Q8_0-GGUF:Q8_0` (146 MB,
+  license `mit`, `nomic-bert`, 768 dimensions, local Ollama context 2048 vs
+  card context 8192, query prefix `Represent this query for searching
+  relevant code`).
+- Apply (M2): `hf.co/Kortix/FastApply-1.5B-v1.0_GGUF:Q8_0` (1.6 GB, license
+  `apache-2.0`, `qwen2`, 32768 context, `<updated-code>` output tags).
+- Transport (M7): local Ollama HTTP endpoint via fault-injected net shims
+  in S5; transport failure is a typed value, never a runtime crash.
+
+The facts from `probe/CAPABILITY.md` that set the design:
+
+- `langc` takes one program file only, with no `import` and no `--json` or
+  database subcommands (sections 1, 2, 5; O20).
+- `natAdd` and `natMul` trap on u64 overflow (`EVAL_OVERFLOW`, Wasm `trap`)
+  and Wasm traps on `Flag` values above 1 (sections 1, 4; O12).
+- The evaluator stops at 20000000 steps (`EVAL_FUEL`, 673.2 MB) and depth
+  2000 (`EVAL_DEPTH` on `d1000`, while Wasm runs `d1000` cleanly; sections
+  3, 6; O13).
+- The host kit provides `Eq` only and has no cubical `Path` (section 9;
+  O14).
+- Only `domain/domain.lang` can declare a family (`REFUSE_DATA`),
+  constructors take parameter arguments first, and run-time folds over
+  two-branch trees refuse with `REFUSE_RUNTIME_TREE` (section 7; O18).
+- SQLite `PRAGMA foreign_keys` is per connection and must be enabled on
+  every open (SQLite section; O17).
+
+Output checks (`make check` via `test/gate.sh`, `test/review.sh` and
+`build/fronttool`): 10 examples check, 9 parse refusals, 19 check refusals,
+32 evals, 10 IR lowerings, 13 Wasm modules pass `wasm-validate` and
+`wasm-objdump -x`, 813 differential cases compare Wasm against `langc eval`
+with 0 mismatches, the SQLite probe passes, a dash scan forbids U+2013 and
+U+2014 outside `design/DESIGN.md`, and review and domain regressions pass.
+There is no axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every
+axiom in a program. S2 and S7 add the Wasm no-trap opcode scan and the JS
+no-`throw` scan.
 
 ## 9. Open items
 
-> Write here: one item for each open question. Number the items O1, O2 and
-> so on. Mark each decision as "RULED YYYY-MM-DD (USER): <the ruling>". Mark
-> each fact that a probe found as "Probe-forced".
+O1 to O11 are the S1 rulings `Q-S1-1` to `Q-S1-11` (`docs/PLAN.md` sections
+1 and 11; verbatim answers in `graft-lang-work/USER-ASK.md` section 6). O12
+to O19 are the eight later-slice questions of `docs/PLAN.md` section 11.
+O20 records the host CLI gap found by the probe.
 
-- O1. <question>.
+- O1 (`Q-S1-1`). Scope of `Code`, `Meaning` and `mu`. RULED 2026-12-08
+  (USER): (a) `Code` is `graft-lang` definitions only in v1; `Meaning` is
+  the typed core denotation; `mu` is the core evaluator.
+- O2 (`Q-S1-2`). Representation of face formulas `phi`. RULED 2026-12-08
+  (USER): (a) `phi` is a finite set of syntax tree addresses into the
+  canonical AST.
+- O3 (`Q-S1-3`). Readings M1 to M7 (`embed`, `apply`, fixed-point
+  `Vec`/`sim`, `Codebase`/`rewrite`, frontier input, per-target split,
+  Ollama HTTP shims). RULED 2026-12-08 (USER): (a) all seven readings
+  confirmed.
+- O4 (`Q-S1-4`). Evidence for registered refactoring equivalences (law L5).
+  RULED 2026-12-08 (USER): (a) built-in verified equivalences, and user
+  equivalences proved by a cubical `Path` or `Glue` proof term.
+- O5 (`Q-S1-5`). Form of `k` in `top_k`. RULED 2026-12-08 (USER): (a) `k`
+  is a static bound in the type.
+- O6 (`Q-S1-6`). Codebase database engine (R5). RULED 2026-12-08 (USER):
+  (a) SQLite amalgamation `3.54.1` built by TinyCC with
+  `-DSQLITE_DISABLE_INTRINSIC`.
+- O7 (`Q-S1-7`). RISC-V zkVM ELF target ABI (T2). RULED 2026-12-08 (USER):
+  (a) static RV64IM ELF64 for SP1 v6.3.1 with its six pinned syscalls.
+- O8 (`Q-S1-8`). EVM bytecode contract shape (T2). RULED 2026-12-08 (USER):
+  (a) root-hash and name-repoint anchor contract as chain-agnostic EVM
+  bytecode.
+- O9 (`Q-S1-9`). Payment and funding placeholders (A1). RULED 2026-12-08
+  (USER): (a) placeholder prices ($0.01 to $0.20 per call), native
+  `langc serve` built by TinyCC, and account-wide `FUNDING.yml`, until the
+  USER gives the values.
+- O10 (`Q-S1-10`). Model card fetch permission (R4). RULED 2026-12-08
+  (USER): (a) permitted; licenses read via WebFetch on 2026-12-08
+  (CodeRankEmbed `mit`, FastApply `apache-2.0`; raw-byte template check in
+  O19).
+- O11 (`Q-S1-11`). S1 handling of the kit sample domain. RULED 2026-12-08
+  (USER): (b) S1 replaces the kit sample domain with a same-shape baseline
+  (`Kind`, `Entry`, `Addr`, `Code`, `Hits (bound)`); S2 gives the baseline
+  its cubical types.
+- O12 (`Q-S2-1`). Arithmetic with no overflow trap and total ABI decode
+  (kit trap sites T-1 to T-9). Probe-forced (`probe/CAPABILITY.md` sections
+  1 and 4): `natAdd` and `natMul` trap on u64 overflow (`EVAL_OVERFLOW`,
+  Wasm `trap`), and `pick 2 4 9` traps on Wasm. Not ruled (slice S2).
+- O13 (`Q-S2-2`). Evaluator step limit (`EVAL_FUEL`, 20000000 steps) and
+  depth limit (`EVAL_DEPTH`, 2000 levels) under R1 (kit trap site T-10).
+  Probe-forced (`probe/CAPABILITY.md` sections 3 and 6): `eval-fuel` stops
+  with `EVAL_FUEL` at 673.2 MB and `eval1000` stops with `EVAL_DEPTH` even
+  when Wasm runs `d1000` cleanly. Not ruled (slice S2).
+- O14 (`Q-S2-3`). Relation of `Eq` to `Path` after the Cubical TT kernel
+  port. Probe-forced (`probe/CAPABILITY.md` section 9): the host kit has
+  `Eq`, `refl`, `symm`, `trans`, `transport` and `cong`, and `Path` is
+  `NAME_UNKNOWN`. Not ruled (slice S2).
+- O15 (`Q-S2-4`). Cell monad reading (row CM, `REFUSE_CELL`) and cocell
+  reading. Not ruled (slice S2).
+- O16 (`Q-S3-1`). Definition hash function and canonical tree input
+  encoding (32-byte keys in `probe/sqlite-probe.c`). Not ruled (slice S3).
+- O17 (`Q-S3-2`). Schema detail (`WITHOUT ROWID`, `txlog` columns,
+  `vectors` key) and per-connection `PRAGMA foreign_keys = ON`.
+  Probe-forced (`probe/CAPABILITY.md` SQLite section): SQLite resets
+  `foreign_keys` per connection, so every open in S3 must set it alongside
+  `PRAGMA busy_timeout = 1000` and `PRAGMA user_version = 1`. Not ruled
+  (slice S3).
+- O18 (`Q-S4-1`). Host form and signatures of the other base names (`Real`,
+  `Name`, `top_k`, `range`), indexed/parametric families, and run-time form
+  of branching `Code` trees. Probe-forced (`probe/CAPABILITY.md` section 7;
+  `formers/tcc-wasm.md` F6, F15): only `domain/domain.lang` can declare a
+  family (`REFUSE_DATA`), constructors take parameter arguments first, and
+  run-time folds over two-branch trees refuse with `REFUSE_RUNTIME_TREE`.
+  Not ruled (slice S4).
+- O19 (`Q-S5-1`). Byte-exact prompt templates and embed context length
+  alignment (CodeRankEmbed card 8192 vs local Ollama 2048; S1 fetched the
+  cards through a summary model, not raw bytes). Not ruled (slice S5).
+- O20. Single-file CLI input and absent database, target and agent
+  subcommands. Probe-forced (`probe/CAPABILITY.md` sections 1, 2 and 5):
+  `langc` accepts one file only, rejects `import` and `--json`, and outputs
+  text or Wasm only. Addressed in S3 (`add`, `export`, queries), S7 to S9
+  (`--esm`, `--txn`, `--riscv`, `--evm`) and S10 (`fmt`, `check --json`,
+  `mcp`).
 
 ## 10. Milestones
 
-> Write here: the content of each milestone, and a dated status line under
-> the current milestone.
-
 | Milestone | Content |
 |---|---|
-| M0 | Host probe (`probe/CAPABILITY.md`); the core types construct and check; refusal list; examples and tests |
-| M1 | Core operations |
-| M2 | Queries and reads, or the contract |
-| M3 | Hardening: speed, limits, a checked certificate for the output |
+| M0 | S0 seed; S1 rulings, host probe (`probe/CAPABILITY.md`), SQLite probe, S1 domain baseline, filled `SPEC.md`; S2 Cubical TT kernel port, R1 no-trap checker (removing T-1 to T-10) and cubical domain baseline |
+| M1 | S3 SQLite codebase DB (`graft.db`) and atomic transactions; S4 base signature without models; S5 host models (CodeRankEmbed Q8_0, FastApply-1.5B Q8_0, Ollama HTTP shims); S6 `rewrite` transactions and laws L1 to L5 |
+| M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
+| M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
+
+Status (M0, 2026-12-08): S0 done at `4dba639`. S1 complete and staged (Q-S1-1
+to Q-S1-11 ruled, SQLite `3.54.1` probe wired and green, host capability
+probe complete, same-shape domain baseline green at seed counts, `SPEC.md`
+filled). S2 (Cubical TT kernel port and R1 no-trap checker) is next.

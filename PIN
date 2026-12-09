@@ -4,4 +4,10 @@ node --version: v23.10.0
 wasm-validate --version: 1.0.39
 wasm-objdump --version: 1.0.39
 The gate uses node, wasm-validate and wasm-objdump from /opt/homebrew/bin.
-Validation: make -C hosts/tcc-wasm check GREEN on 2026-10-08.
+Validation: make check GREEN on 2026-12-08 (13 Wasm modules valid, 813 differential cases, 0 mismatches, SQLite 3.54.1 probe OK).
+sqlite: 3.54.1 amalgamation in vendor/sqlite (sqlite3.c, sqlite3.h, sqlite3ext.h)
+sqlite url: https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+sqlite zip size: 2990966 bytes
+sqlite zip SHA3-256: 92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
+sqlite source: the three files of notary-lang commit 2f8bab8 (vendor/sqlite). The zip was not downloaded again.
+sqlite tcc flags: -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC

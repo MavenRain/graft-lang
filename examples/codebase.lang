@@ -1,0 +1,10 @@
+-- The domain baseline in use, with the indexed family Hits (former F15).
+def parseEntry : Entry := makeEntry termKind 3 10
+def probeEntry : Entry := makeEntry testKind 1 40
+def listing : List Entry := cons parseEntry (cons probeEntry nil)
+def listingWeight : Nat := codeWeight listing
+def listingTerm : Nat := termWeight listing
+def site : Addr := addrStep 1 (addrStep 2 addrRoot)
+def siteDepth : Nat := addrDepth site
+def hits : Hits 3 := makeHits 3 250
+def hitTotal : Nat := hitCount hits
