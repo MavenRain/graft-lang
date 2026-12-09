@@ -128,9 +128,11 @@ struct Core {
   uint64_t nat;
   Op op;
   /* OP_FAMILY, OP_FOLD_FAMILY: the family. OP_CTOR, OP_PROJ: the
-     constructor. OP_PURE, OP_MAP, OP_BIND, OP_FILTER: the Carrier. */
+     constructor. OP_PURE, OP_MAP, OP_BIND, OP_FILTER: the Carrier.
+     OP_ELIM: the case count (1 for Unit, 2 for Sum, ctor_count for a family). */
   uint32_t inst;
-  uint32_t field; /* OP_PROJ: the field number */
+  /* OP_PROJ: the field number. OP_ELIM: family + 1 (0 for Unit and Sum). */
+  uint32_t field;
   const char *name;
   const Core *a;
   const Core *b;

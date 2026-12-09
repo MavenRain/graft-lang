@@ -1,0 +1,6 @@
+-- S3 store test: base.lang with other binder names and comments.
+-- The definition and type hashes must match base.lang.
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (v : Bit) => either (fun (w : Unit) => inr unit) (fun (z : Unit) => inl unit) v
+-- Extra comment absent from base.lang.
+def pick : Bit -> Bit -> Bit := fun (p : Bit) (q : Bit) => p

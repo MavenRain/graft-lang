@@ -21,6 +21,15 @@ echo "examples: $count checked, $fail failed"
 
 tmp=${TMPDIR:-/tmp}/langc-gate.$$
 mkdir -p "$tmp"
+hold_pid=
+cleanup() {
+  [ -n "${hold_pid:-}" ] && kill "$hold_pid" 2>/dev/null || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 awk 'BEGIN { printf "def deep : Nat := " } { } END {
   for (i = 0; i < 1100; i++) printf "("; printf "1"; for (i = 0; i < 1100; i++) printf ")"; print "" }' </dev/null >"$tmp/deep.lang"
 
@@ -350,6 +359,330 @@ case "$status:$got" in
   "0:PROBE OK "*" foreign_keys 1") echo "sqlite: $got" ;;
   *) echo "FAIL sqlite-probe: exit $status, $got"; fail=$((fail + 1)) ;;
 esac
+
+# Slice S3: codebase database, SHA-256 hashing, transactions, rehash,
+# checker_hash invalidation, negative controls and all 8 query kinds.
+storechecks=0
+
+# S3 row 1: SHA-256 FIPS 180-4 vectors and empty root hash.
+storechecks=$((storechecks + 1))
+got=$(build/storetool kat 2>&1) || true
+[ "$got" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" ] ||
+  { echo "FAIL store kat: got '$got'"; fail=$((fail + 1)); }
+
+# S3 row 2: alpha-equivalence and comment invariance; 1-symbol change moves pick only.
+storechecks=$((storechecks + 1))
+build/storetool hash test/db/base.lang >"$tmp/h-base.txt" 2>"$tmp/h.err"
+build/storetool hash test/db/renamed.lang >"$tmp/h-ren.txt" 2>>"$tmp/h.err"
+build/storetool hash test/db/changed.lang >"$tmp/h-chg.txt" 2>>"$tmp/h.err"
+if ! cmp -s "$tmp/h-base.txt" "$tmp/h-ren.txt" || cmp -s "$tmp/h-base.txt" "$tmp/h-chg.txt" ||
+  ! [ "$(head -n 2 "$tmp/h-base.txt")" = "$(head -n 2 "$tmp/h-chg.txt")" ]; then
+  echo "FAIL store hash invariance"
+  fail=$((fail + 1))
+fi
+
+# S3 row 3: foreign_keys ON, 31-byte hash CHECK, equiv kind, dangling FK, vector length CHECK.
+storechecks=$((storechecks + 1))
+status=0
+got=$(build/storetool fk "$tmp/fk.db" 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "$(printf 'foreign_keys 1\nfk refused')" ] ||
+  { echo "FAIL store fk: exit $status, got '$got'"; fail=$((fail + 1)); }
+
+# S3 row 4: R1 / E-3 static scan: no abort, exit, _Exit or assert in src/db.
+storechecks=$((storechecks + 1))
+scan_rc=0
+rg -n '\b(abort|exit|_Exit|assert)[[:space:]]*\(' src/db/ >/dev/null 2>"$tmp/scan.err" || scan_rc=$?
+if [ "$scan_rc" -ne 1 ]; then
+  echo "FAIL store static scan: rc=$scan_rc $(head -n 1 "$tmp/scan.err")"
+  fail=$((fail + 1))
+fi
+
+query_hash() {
+  _qh_out=$(build/langc query "$1" name "$2")
+  _qh_val=$(printf '%s\n' "$_qh_out" | awk -F'"' '{print $12}')
+  printf '%s\n' "$_qh_val" | rg -q '^[0-9a-f]{64}$'
+  printf '%s' "$_qh_val"
+}
+
+# S3 row 5: multi-namespace add + export -> add round-trip identical hashes + dependency order.
+storechecks=$((storechecks + 1))
+status=0
+out1=$(build/langc add "$tmp/rt1.db" test/db/base.lang 2>"$tmp/rt.err") || status=$?
+out2=$(build/langc add "$tmp/rt1.db" test/db/order.lang 2>>"$tmp/rt.err") || status=$?
+mkdir -p "$tmp/exp1"
+out3=$(build/langc export "$tmp/rt1.db" "$tmp/exp1" 2>>"$tmp/rt.err") || status=$?
+build/langc add "$tmp/rt2.db" "$tmp/exp1/base.lang" >/dev/null 2>>"$tmp/rt.err" || status=$?
+build/langc add "$tmp/rt2.db" "$tmp/exp1/order.lang" >/dev/null 2>>"$tmp/rt.err" || status=$?
+build/storetool dump "$tmp/rt1.db" >"$tmp/rt1.full"
+build/storetool dump "$tmp/rt2.db" >"$tmp/rt2.full"
+rg '^name ' "$tmp/rt1.full" >"$tmp/rt1.names"
+rg '^name ' "$tmp/rt2.full" >"$tmp/rt2.names"
+if [ "$status" -ne 0 ] || [ "$out3" != '{"namespaces":2,"names":5,"defs":5}' ] ||
+  ! [ -f "$tmp/exp1/base.lang" ] || ! [ -f "$tmp/exp1/order.lang" ] ||
+  ! cmp -s "$tmp/rt1.names" "$tmp/rt2.names"; then
+  echo "FAIL store export round-trip: rc=$status out3='$out3'"
+  fail=$((fail + 1))
+fi
+
+# S3 row 6: idempotent add gives 0 new defs/types/refs/names/repointed.
+storechecks=$((storechecks + 1))
+status=0
+got=$(build/langc add "$tmp/rt1.db" test/db/base.lang 2>"$tmp/idem.err") || status=$?
+[ "$status" -eq 0 ] &&
+  [ "$got" = '{"verb":"add","ns":"base","defs":0,"types":0,"refs":0,"names":0,"repointed":0,"rehashed":0,"rechecked":0,"affected":[]}' ] ||
+  { echo "FAIL store idempotent add: rc=$status got='$got'"; fail=$((fail + 1)); }
+
+# S3 row 7: 1-row metadata rename (def hash unchanged, total_changes = 2) + 4 fault refusals + tx rollback.
+storechecks=$((storechecks + 1))
+cp "$tmp/rt1.db" "$tmp/ren.db"
+swap_before=$(query_hash "$tmp/ren.db" base:swap)
+build/storetool dump "$tmp/ren.db" >"$tmp/ren-pre.dump"
+rg '^(def|ref|check) ' "$tmp/ren-pre.dump" >"$tmp/ren-pre.meta"
+status=0
+ren_ok=$(build/langc rename "$tmp/ren.db" base swap flipBit 2>"$tmp/ren.err") || status=$?
+swap_after=$(query_hash "$tmp/ren.db" base:flipBit)
+build/storetool dump "$tmp/ren.db" >"$tmp/ren-post.dump"
+rg '^(def|ref|check) ' "$tmp/ren-post.dump" >"$tmp/ren-post.meta"
+r_no=0; f_no=$(build/langc rename "$tmp/ren.db" base swap x 2>/dev/null) || r_no=$?
+r_same=0; f_same=$(build/langc rename "$tmp/ren.db" base flipBit flipBit 2>/dev/null) || r_same=$?
+r_taken=0; f_taken=$(build/langc rename "$tmp/ren.db" base flipBit pick 2>/dev/null) || r_taken=$?
+r_bad=0; f_bad=$(build/langc rename "$tmp/ren.db" base flipBit def 2>/dev/null) || r_bad=$?
+r_res=0; f_res=$(build/langc rename "$tmp/ren.db" base flipBit Nat 2>/dev/null) || r_res=$?
+r_tx=0; tx_out=$(build/storetool tx "$tmp/ren.db" base flipBit flipBit2 2>&1) || r_tx=$?
+if [ "$status" -ne 0 ] ||
+  [ "$ren_ok" != '{"verb":"rename","ns":"base","names":1,"old":"swap","new":"flipBit","affected":["swap","flipBit"]}' ] ||
+  [ "$swap_before" != "$swap_after" ] || ! cmp -s "$tmp/ren-pre.meta" "$tmp/ren-post.meta" ||
+  [ "$r_no" -ne 1 ] || [ "$r_same" -ne 1 ] || [ "$r_taken" -ne 1 ] || [ "$r_bad" -ne 1 ] || [ "$r_res" -ne 1 ] ||
+  [ "$r_tx" -ne 0 ] || ! printf '%s\n' "$tx_out" | rg -q '^tx after rc 0 changes 2$' ||
+  ! printf '%s\n' "$f_no" | rg -q '"constraint":"no name"' ||
+  ! printf '%s\n' "$f_same" | rg -q '"constraint":"same name"' ||
+  ! printf '%s\n' "$f_taken" | rg -q '"constraint":"name taken"' ||
+  ! printf '%s\n' "$f_bad" | rg -q '"constraint":"bad name"' ||
+  ! printf '%s\n' "$f_res" | rg -q '"constraint":"bad name"'; then
+  echo "FAIL store rename: rc=$status tx=$r_tx ren_ok='$ren_ok'"
+  fail=$((fail + 1))
+fi
+
+# S3 row 8: same-type transitive dependent rehash (0 checker calls) + multi-namespace isolation + post-rehash export round-trip.
+storechecks=$((storechecks + 1))
+chash=$(build/checkerhashtool hex .)
+cp test/db/chain.lang "$tmp/prog.lang"
+cp test/db/chain.lang "$tmp/other.lang"
+build/langc add "$tmp/rehash.db" "$tmp/prog.lang" >/dev/null
+build/langc add "$tmp/rehash.db" "$tmp/other.lang" >/dev/null
+p_quad_0=$(query_hash "$tmp/rehash.db" prog:quad)
+o_quad_0=$(query_hash "$tmp/rehash.db" other:quad)
+cp test/db/rehash-same.lang "$tmp/prog.lang"
+status=0
+rh_out=$(build/storetool checker-swap "$tmp/rehash.db" prog "$tmp/prog.lang" "$chash" 2>"$tmp/rh.err") || status=$?
+p_quad_1=$(query_hash "$tmp/rehash.db" prog:quad)
+o_quad_1=$(query_hash "$tmp/rehash.db" other:quad)
+mkdir -p "$tmp/exp-rh"
+build/langc export "$tmp/rehash.db" "$tmp/exp-rh" >/dev/null
+build/langc add "$tmp/rehash-rt.db" "$tmp/exp-rh/prog.lang" >/dev/null
+build/langc add "$tmp/rehash-rt.db" "$tmp/exp-rh/other.lang" >/dev/null
+build/storetool dump "$tmp/rehash.db" >"$tmp/rh1.dump"
+build/storetool dump "$tmp/rehash-rt.db" >"$tmp/rh2.dump"
+rg '^name ' "$tmp/rh1.dump" >"$tmp/rh1.names"
+rg '^name ' "$tmp/rh2.dump" >"$tmp/rh2.names"
+if [ "$status" -ne 0 ] || [ "$p_quad_0" = "$p_quad_1" ] || [ "$o_quad_0" != "$o_quad_1" ] ||
+  ! printf '%s\n' "$rh_out" | rg -q '"rehashed":2,"rechecked":0' ||
+  ! printf '%s\n' "$rh_out" | rg -q '^recheck_calls 0$' ||
+  ! cmp -s "$tmp/rh1.names" "$tmp/rh2.names"; then
+  echo "FAIL store same-type rehash: rc=$status out='$rh_out'"
+  fail=$((fail + 1))
+fi
+
+# S3 row 9: type-change rejection + ROLLBACK; then same-file update of all dependents accepted.
+storechecks=$((storechecks + 1))
+build/storetool dump "$tmp/rehash.db" >"$tmp/tc-pre.dump"
+cp test/db/type-change.lang "$tmp/prog.lang"
+r_tc=0; tc_out=$(build/langc add "$tmp/rehash.db" "$tmp/prog.lang" 2>"$tmp/tc.err") || r_tc=$?
+build/storetool dump "$tmp/rehash.db" >"$tmp/tc-post.dump"
+cp test/db/type-change-all.lang "$tmp/prog.lang"
+r_tca=0; tca_out=$(build/langc add "$tmp/rehash.db" "$tmp/prog.lang" 2>>"$tmp/tc.err") || r_tca=$?
+if [ "$r_tc" -ne 1 ] || ! cmp -s "$tmp/tc-pre.dump" "$tmp/tc-post.dump" ||
+  ! printf '%s\n' "$tc_out" | rg -q '"constraint":"type change with dependents: twice","kind":"type constraint"' ||
+  [ "$r_tca" -ne 0 ]; then
+  echo "FAIL store type-change: r_tc=$r_tc r_tca=$r_tca out='$tc_out'"
+  fail=$((fail + 1))
+fi
+
+# S3 row 10: type-alias breaking update re-checked, refused and rolled back.
+storechecks=$((storechecks + 1))
+cp test/db/alias-base.lang "$tmp/al.lang"
+build/langc add "$tmp/alias.db" "$tmp/al.lang" >/dev/null
+build/storetool dump "$tmp/alias.db" >"$tmp/al-pre.dump"
+cp test/db/alias-break.lang "$tmp/al.lang"
+r_al=0; al_out=$(build/langc add "$tmp/alias.db" "$tmp/al.lang" 2>"$tmp/al.err") || r_al=$?
+build/storetool dump "$tmp/alias.db" >"$tmp/al-post.dump"
+if [ "$r_al" -ne 1 ] || ! cmp -s "$tmp/al-pre.dump" "$tmp/al-post.dump" ||
+  ! printf '%s\n' "$al_out" | rg -q '"fault":"add".*"name":"twUse","constraint":"re-check: TYPE_MISMATCH","kind":"definition"'; then
+  echo "FAIL store type-alias break: rc=$r_al out='$al_out'"
+  fail=$((fail + 1))
+fi
+
+# S3 row 11: checker_hash stored in checks + checkerhashtool list, header match and 1-byte sensitivity.
+storechecks=$((storechecks + 1))
+hhash=$(rg -o '0x([0-9a-f]{2})' -r '$1' build/checker_hash.h | tr -d '\n')
+r_chl=0
+build/checkerhashtool list >"$tmp/ch.list" 2>"$tmp/chl.err" || r_chl=$?
+r_chm=0
+make -s -f Makefile -f - print-checker-files >"$tmp/ch.make.raw" 2>"$tmp/chm.err" <<'EOF' || r_chm=$?
+.PHONY: print-checker-files
+print-checker-files:
+	@printf '%s\n' $(CHECKER_FILES)
+EOF
+LC_ALL=C sort "$tmp/ch.make.raw" >"$tmp/ch.make"
+(
+  printf '%s\n' domain/domain.lang src/db/tree.c src/db/tree.h
+  for f in src/front/*.[ch]; do
+    case "$f" in src/front/lower.[ch]) ;; *) printf '%s\n' "$f" ;; esac
+  done
+) | LC_ALL=C sort >"$tmp/ch.want"
+mkdir -p "$tmp/chcopy/domain" "$tmp/chcopy/src/front" "$tmp/chcopy/src/db"
+cp domain/domain.lang "$tmp/chcopy/domain/"
+cp src/front/*.[ch] "$tmp/chcopy/src/front/"
+cp src/db/tree.[ch] "$tmp/chcopy/src/db/"
+ch_same=$(build/checkerhashtool hex "$tmp/chcopy")
+printf ' ' >>"$tmp/chcopy/src/front/eval.c"
+ch_eval=$(build/checkerhashtool hex "$tmp/chcopy")
+cp src/front/eval.c "$tmp/chcopy/src/front/eval.c"
+printf ' ' >>"$tmp/chcopy/src/db/tree.c"
+ch_tree=$(build/checkerhashtool hex "$tmp/chcopy")
+cp src/db/tree.c "$tmp/chcopy/src/db/tree.c"
+printf ' ' >>"$tmp/chcopy/domain/domain.lang"
+ch_dom=$(build/checkerhashtool hex "$tmp/chcopy")
+build/storetool dump "$tmp/rt1.db" >"$tmp/rt1.dump"
+c_match=$(rg -c "^check [0-9a-f]{64} $chash typed ok$" "$tmp/rt1.dump" || echo 0)
+c_total=$(rg -c '^check ' "$tmp/rt1.dump" || echo 0)
+if [ "$r_chl" -ne 0 ] || [ "$r_chm" -ne 0 ] || ! cmp -s "$tmp/ch.list" "$tmp/ch.want" ||
+  ! cmp -s "$tmp/ch.list" "$tmp/ch.make" ||
+  [ "$chash" != "$hhash" ] || [ "$ch_same" != "$chash" ] ||
+  [ "$ch_eval" = "$chash" ] || [ "$ch_tree" = "$chash" ] || [ "$ch_dom" = "$chash" ] ||
+  [ "$c_match" -ne 5 ] || [ "$c_total" -ne 5 ]; then
+  echo "FAIL store checker_hash: list=$r_chl make=$r_chm c=$c_match/$c_total"
+  fail=$((fail + 1))
+fi
+
+# S3 row 12: checker_hash invalidation forces dependent re-check and writes new checks rows.
+storechecks=$((storechecks + 1))
+alt_chash="1111111111111111111111111111111111111111111111111111111111111111"
+cp test/db/chain.lang "$tmp/inv.lang"
+build/langc add "$tmp/inv.db" "$tmp/inv.lang" >/dev/null
+inv_q0=$(build/langc query "$tmp/inv.db" name inv:quad | awk -F'"' '{print $12}')
+v_old=$(build/storetool check-valid "$tmp/inv.db" "$inv_q0" "$chash")
+v_new0=$(build/storetool check-valid "$tmp/inv.db" "$inv_q0" "$alt_chash")
+cp test/db/rehash-same.lang "$tmp/inv.lang"
+status=0
+inv_out=$(build/storetool checker-swap "$tmp/inv.db" inv "$tmp/inv.lang" "$alt_chash" 2>"$tmp/inv.err") || status=$?
+inv_q1=$(build/langc query "$tmp/inv.db" name inv:quad | awk -F'"' '{print $12}')
+v_new1=$(build/storetool check-valid "$tmp/inv.db" "$inv_q1" "$alt_chash")
+if [ "$status" -ne 0 ] || [ "$v_old" != "valid 1" ] || [ "$v_new0" != "valid 0" ] ||
+  [ "$v_new1" != "valid 1" ] ||
+  ! printf '%s\n' "$inv_out" | rg -q '"rehashed":0,"rechecked":2' ||
+  ! printf '%s\n' "$inv_out" | rg -q '^recheck_calls 1$'; then
+  echo "FAIL store checker_hash invalidation: rc=$status out='$inv_out'"
+  fail=$((fail + 1))
+fi
+
+# S3 row 13: negative controls (Corrupt garbage, user_version 2, Full, Busy, trigger-blocked txlog ROLLBACK).
+storechecks=$((storechecks + 1))
+printf 'not a sqlite file at all\n' >"$tmp/garbage.db"
+r_cg=0; cg_out=$(build/langc add "$tmp/garbage.db" test/db/base.lang 2>/dev/null) || r_cg=$?
+build/storetool make-uv2 "$tmp/uv2.db"
+r_uv=0; uv_out=$(build/langc add "$tmp/uv2.db" test/db/base.lang 2>/dev/null) || r_uv=$?
+r_full=0; full_out=$(build/storetool full "$tmp/full.db" 2>&1) || r_full=$?
+build/storetool dump "$tmp/rt1.db" >"$tmp/bt-pre.dump"
+r_bt=0; bt_out=$(build/storetool block-txlog "$tmp/rt1.db" base test/db/changed.lang 2>/dev/null) || r_bt=$?
+build/storetool dump "$tmp/rt1.db" >"$tmp/bt-post.dump"
+build/langc add "$tmp/busy.db" test/db/base.lang >/dev/null
+: >"$tmp/hold.out"
+build/storetool hold "$tmp/busy.db" 2500 >"$tmp/hold.out" 2>"$tmp/hold.err" &
+hold_pid=$!
+tries=0
+while [ "$tries" -lt 100 ] && ! rg -q '^held$' "$tmp/hold.out"; do
+  sleep 0.05
+  tries=$((tries + 1))
+done
+r_busy=0; busy_out=$(build/langc add "$tmp/busy.db" test/db/changed.lang 2>/dev/null) || r_busy=$?
+wait "$hold_pid" || true
+hold_pid=
+if [ "$r_cg" -ne 1 ] || ! printf '%s\n' "$cg_out" | rg -q '"constraint":"Corrupt","kind":"db"' ||
+  [ "$r_uv" -ne 1 ] || ! printf '%s\n' "$uv_out" | rg -q '"constraint":"Corrupt","kind":"db"' ||
+  [ "$r_full" -ne 0 ] || [ "$full_out" != "full Full" ] ||
+  [ "$r_bt" -ne 1 ] || ! cmp -s "$tmp/bt-pre.dump" "$tmp/bt-post.dump" ||
+  ! printf '%s\n' "$bt_out" | rg -q '"kind":"db"' ||
+  [ "$r_busy" -ne 1 ] || ! printf '%s\n' "$busy_out" | rg -q '"constraint":"Busy","kind":"db"'; then
+  echo "FAIL store negative controls: cg=$r_cg uv=$r_uv full=$r_full bt=$r_bt busy=$r_busy"
+  fail=$((fail + 1))
+fi
+
+# S3 row 14: all 8 query kinds (name, hash, refs, callers, dependents, type, find-by-signature, history) + faults.
+storechecks=$((storechecks + 1))
+build/langc add "$tmp/q.db" test/db/chain.lang >/dev/null
+q_swaph=$(build/langc query "$tmp/q.db" name swap | awk -F'"' '{print $12}')
+q_twiceh=$(build/langc query "$tmp/q.db" name chain:twice | awk -F'"' '{print $12}')
+q_swaph_up=$(printf '%s' "$q_swaph" | tr 'a-f' 'A-F')
+q_hash=$(build/langc query "$tmp/q.db" hash "$q_swaph_up")
+q_typeh=$(printf '%s' "$q_hash" | awk -F'"' '{print $12}')
+q_refs=$(build/langc query "$tmp/q.db" refs "$q_twiceh")
+q_callers=$(build/langc query "$tmp/q.db" callers "$q_swaph")
+q_deps=$(build/langc query "$tmp/q.db" dependents "$q_swaph")
+q_type=$(build/langc query "$tmp/q.db" type "$q_swaph")
+q_sig1=$(build/langc query "$tmp/q.db" find-by-signature "Sum Unit Unit -> Sum Unit Unit")
+q_sig2=$(build/langc query "$tmp/q.db" find-by-signature "$q_typeh")
+build/langc rename "$tmp/q.db" chain quad quad2 >/dev/null
+q_hist_all_out=$(build/langc query "$tmp/q.db" history)
+q_hist_one_out=$(build/langc query "$tmp/q.db" history quad2)
+q_hist_ns_out=$(build/langc query "$tmp/q.db" history chain:quad)
+q_hist_all=$(printf '%s\n' "$q_hist_all_out" | rg -c '^\{"id":' || echo 0)
+q_hist_one=$(printf '%s\n' "$q_hist_one_out" | rg -c '^\{"id":' || echo 0)
+q_hist_ns=$(printf '%s\n' "$q_hist_ns_out" | rg -c '^\{"id":' || echo 0)
+rq_nm=0; fq_nm=$(build/langc query "$tmp/q.db" name nosuch 2>/dev/null) || rq_nm=$?
+rq_bh=0; fq_bh=$(build/langc query "$tmp/q.db" hash deadbeef 2>/dev/null) || rq_bh=$?
+rq_nd=0; fq_nd=$(build/langc query "$tmp/q.db" hash 0000000000000000000000000000000000000000000000000000000000000000 2>/dev/null) || rq_nd=$?
+rq_nt=0; fq_nt=$(build/langc query "$tmp/q.db" type "$q_typeh" 2>/dev/null) || rq_nt=$?
+rq_bs=0; fq_bs=$(build/langc query "$tmp/q.db" find-by-signature "def x" 2>/dev/null) || rq_bs=$?
+rq_uk=0; build/langc query "$tmp/q.db" nosuchkind x 2>/dev/null || rq_uk=$?
+rq_ma=0; build/langc query "$tmp/q.db" name 2>/dev/null || rq_ma=$?
+if [ "$(printf '%s\n' "$q_refs" | rg -c '"name":' || echo 0)" -ne 2 ] ||
+  [ "$(printf '%s\n' "$q_callers" | rg -c '"name":"twice"' || echo 0)" -ne 1 ] ||
+  [ "$(printf '%s\n' "$q_callers" | rg -c '"name":' || echo 0)" -ne 1 ] ||
+  [ "$(printf '%s\n' "$q_deps" | rg -c '"name":' || echo 0)" -ne 2 ] ||
+  ! printf '%s\n' "$q_type" | rg -q '"type_text":"Sum Unit Unit -> Sum Unit Unit"' ||
+  [ "$q_sig1" != "$q_sig2" ] || [ "$(printf '%s\n' "$q_sig1" | rg -c '"name":' || echo 0)" -ne 3 ] ||
+  [ "$q_hist_all" -ne 2 ] || [ "$q_hist_one" -ne 1 ] || [ "$q_hist_ns" -ne 2 ] ||
+  [ "$rq_nm" -ne 1 ] || ! printf '%s\n' "$fq_nm" | rg -q '"constraint":"no name"' ||
+  [ "$rq_bh" -ne 1 ] || ! printf '%s\n' "$fq_bh" | rg -q '"constraint":"bad hash"' ||
+  [ "$rq_nd" -ne 1 ] || ! printf '%s\n' "$fq_nd" | rg -q '"constraint":"no def"' ||
+  [ "$rq_nt" -ne 1 ] || ! printf '%s\n' "$fq_nt" | rg -q '"constraint":"no type"' ||
+  [ "$rq_bs" -ne 1 ] || ! printf '%s\n' "$fq_bs" | rg -q '"constraint":"bad signature"' ||
+  [ "$rq_uk" -ne 2 ] || [ "$rq_ma" -ne 2 ]; then
+  echo "FAIL store query: all=$q_hist_all one=$q_hist_one ns=$q_hist_ns uk=$rq_uk ma=$rq_ma"
+  fail=$((fail + 1))
+fi
+
+# S3 row 15: review regressions (soundness recheck, hash swap, non-typed checks,
+# alias recheck, tree/export round-trips, empty export dir, rename nonexistent DB,
+# file-level parse fault name, checkerhashtool empty args).
+storechecks=$((storechecks + 1))
+r_rev=0; rev_out=$(build/storetool review "$tmp" 2>"$tmp/rev.err") || r_rev=$?
+r_ed=0; build/langc export "$tmp/rt1.db" "" >/dev/null 2>/dev/null || r_ed=$?
+r_rn=0; rn_out=$(build/langc rename "$tmp/no-such-db.db" base swap x 2>/dev/null) || r_rn=$?
+printf 'bad syntax\n' >"$tmp/badsyn.lang"
+r_bsyn=0; bsyn_out=$(build/langc add "$tmp/rt1.db" "$tmp/badsyn.lang" 2>/dev/null) || r_bsyn=$?
+r_che=0; build/checkerhashtool hex "" >/dev/null 2>/dev/null || r_che=$?
+if [ "$r_rev" -ne 0 ] || [ "$rev_out" != "review regressions ok" ] ||
+  [ "$r_ed" -ne 2 ] || [ "$r_rn" -ne 1 ] || [ -e "$tmp/no-such-db.db" ] ||
+  ! printf '%s\n' "$rn_out" | rg -q '"kind":"db"' ||
+  [ "$r_bsyn" -ne 1 ] || ! printf '%s\n' "$bsyn_out" | rg -q '"name":"","constraint":"' ||
+  [ "$r_che" -ne 2 ]; then
+  echo "FAIL store review regressions: rev=$r_rev($(cat "$tmp/rev.err")) ed=$r_ed rn=$r_rn bsyn=$r_bsyn che=$r_che"
+  fail=$((fail + 1))
+fi
+
+echo "store: $storechecks checks"
 
 rm -rf "$tmp"
 

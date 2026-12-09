@@ -1,7 +1,7 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S2 (milestone M0 complete). `graft-lang` is the language
-name (`design/DESIGN.md` section 5).
+Status: draft at slice S3 (milestone M0 complete; M1 slice S3 complete).
+`graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
 
@@ -40,9 +40,9 @@ def NAME : TYPE := TERM
 ```
 
 Line comments start with `--`. Lambdas have the form `fun (x : A) => t`.
-The kit has no text type. Because `langc` takes one file with no `import`
-(`probe/CAPABILITY.md` section 2), definitions appear in dependency order
-until S3 adds the database CLI (`langc add` and `langc export`).
+The kit has no text type. Single-file inputs take one file with no `import`
+(`probe/CAPABILITY.md` section 2), so definitions appear in dependency order;
+S3 adds the database CLI (`langc add`, `rename`, `export`, `query`).
 
 The compiler enforces these refusal rules from `docs/host/README.md` (lines
 68 to 73):
@@ -126,11 +126,11 @@ base signature.
 | `Partial phi A` | Partial element defined on faces where `phi = 1` (section 2, Fast apply) | In S2, partial elements are systems `[k -> t]` inside `hcomp` and `Glue` (no separate `Partial` surface name; O14 ruled) |
 | `Path A x y` | Path type `(i : I) -> A` with endpoint equations (section 2, Methodology) | Ported in S2 (`Path` and `PathP` replace `Eq`, `Q-S2-3 (a)`; `refl`, `sym`, `cong`, `funExt` builtins; `symm`, `trans`, `transport` domain defs) |
 | `Code` | Code fragments; quotient cell monad with refactoring paths (section 2, Semantic domain; M1) | Ruled `Q-S1-1 (a)` and `Q-S1-4 (a)`: `graft-lang` definitions only in v1; S2 cubical cell `family Code` in `domain/domain.lang` carries `codeLeaf`, `codeNode`, refactoring equivalence path `codeAssoc` and set squash `codeSquash` (full base signature in S4, O18) |
-| `Codebase` | Modular collection of definitions with cubical structure (section 2, Semantic domain; section 3) | Ruled M4 and `Q-S1-6 (a)`: SQLite database `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`; S1 schema draft in `probe/sqlite-probe.c`). Host language type in S3/S4 (O6, O17, O18) |
+| `Codebase` | Modular collection of definitions with cubical structure (section 2, Semantic domain; section 3) | Ruled M4, `Q-S1-6 (a)` and `Q-S3-2 (a)`: SQLite database `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`; shared schema in `src/db/schema.h` used by `src/db/db.c` and `probe/sqlite-probe.c`). Host language type comes in S4 (O18; O6 and O17 ruled) |
 | `Meaning` | Semantic denotation type for code (section 2, Semantic domain) | Ruled `Q-S1-1 (a)`: typed core denotation of `graft-lang`. Host form in S2/S4 (O1, O18) |
 | `Vec` | Embedding vector space with inner product (section 2, Semantic domain) | Ruled M3: 768 signed 16-bit fixed-point components (1536 bytes in `vectors.vec`, L2-normalized on host). Probe-forced: kit has u64 `Nat` only and no floating point (`probe/CAPABILITY.md` section 4; O3, O18) |
 | `Real` | Codomain of `sim` (written as the reals in section 2, Semantic domain) | Ruled M3: exact signed 64-bit integer dot product (magnitude at most `768 * 2^30 < 2^40`). Final base name settled in `Q-S4-1` (O3, O18) |
-| `Name` | Namespace and name metadata mapped to definition hashes (section 3, Codebase database) | S1 `names` table (`namespace`, `name`, `hash`) in `probe/sqlite-probe.c`. Inclusion as a base language type settled in `Q-S4-1` (O18) |
+| `Name` | Namespace and name metadata mapped to definition hashes (section 3, Codebase database) | S3 `names` table (`namespace`, `name`, `hash`) in `src/db/schema.h`. Inclusion as a base language type settled in `Q-S4-1` (O18) |
 
 ## 6. Core operations
 
@@ -215,13 +215,59 @@ The codebase database engine (R5, `Q-S1-6 (a)`) is the SQLite amalgamation
 in one job (0.123 s, 14.0 MB under `probe/guard.py`, `probe/CAPABILITY.md`)
 with `SQLITE_FLAGS` of `Makefile` (listed in `PIN`).
 `-DSQLITE_DISABLE_INTRINSIC` is required so TinyCC on AArch64 avoids
-`__uint128_t`. `make probe-sqlite` builds and runs `probe/sqlite-probe.c`,
-which creates the 6 schema draft tables (`defs`, `refs`, `names`, `checks`
-with `checker_hash`, `vectors`, `txlog`), verifies `PRAGMA user_version =
-1` and `PRAGMA foreign_keys = ON` across close and reopen, verifies
-negative controls (short hashes, text hashes, dangling foreign keys, wrong
-vector length), and prints `PROBE OK sqlite 3.54.1 user_version 1 tables 6
-defs 1 foreign_keys 1`.
+`__uint128_t`. In S3, `build/probe/sqlite3.o` links into `build/langc` and
+`build/storetool`. `src/db/schema.h` holds the single 6-table schema shared
+verbatim by `src/db/db.c` and `probe/sqlite-probe.c` (`Q-S3-2 (a)`): `defs`,
+`refs`, `names`, `checks` (with `checker_hash`), `vectors` (1536-byte fixed
+blob) and `txlog` (with `root_hash`), plus index `defs_type`. Every open sets
+`PRAGMA busy_timeout = 1000`, enables and reads back `PRAGMA foreign_keys =
+ON`, verifies `PRAGMA user_version = 1`, and maps SQLite errors into the
+typed total fault `DbFault` (`Ok`, `Busy`, `Full`, `Corrupt`) per R1 / E-3.
+`make probe-sqlite` stays green and prints `PROBE OK sqlite 3.54.1
+user_version 1 tables 6 defs 1 foreign_keys 1`.
+
+S3 hashing, transaction and CLI design readings (`Q-S3-1 (a)`, `Q-S3-2 (a)`):
+
+- Hash function and domain tags (`src/base/sha256.{c,h}`, `src/db/tree.{c,h}`,
+  `src/db/store.{c,h}`, `src/db/checkerhashtool.c`): FIPS 180-4 SHA-256
+  prefixed by an ASCII tag and one `0x00` byte. Tag `graft-lang/def/v1` hashes
+  canonical syntax-tree bytes (`type_hash` over the quoted type tree;
+  `def_hash` over the canonical term tree followed by `type_hash`, with
+  program references replaced by their 32-byte hashes and binder names, spans
+  and comments excluded). Tag `graft-lang/checker/v1` hashes the ordered
+  checker source list (`domain/domain.lang`, `src/db/tree.{c,h}` and the
+  checker files of `src/front/`, each as path, NUL, 8-byte big-endian length
+  and file bytes) into `build/checker_hash.h`. Tag `graft-lang/root/v1` hashes
+  every `names` row in `(namespace, name)` order, each as 8-byte big-endian
+  length-prefixed namespace, 8-byte big-endian length-prefixed name and the
+  32-byte hash; an empty codebase has a defined root hash.
+- `txlog` encoding under `Q-S3-2 (a)` (no `verb` or `names` column): `counts`
+  stores one JSON object with `"verb"`, `"ns"`, the integer counts and
+  `"affected"` (the JSON array of touched names); `repointed` stores a JSON
+  array of `{"ns","name","old","new"}` objects (plus `"old_name"` for
+  `rename`); `new_hashes` stores a JSON array of lowercase 64-char hex hashes;
+  `root_hash` stores the 32-byte codebase root hash after the transaction.
+- Positional CLI (`src/main.c`): `langc [--kit] add DB FILE` (namespace = the
+  file stem of `FILE`, e.g. `codebase.lang` -> `codebase`), `langc [--kit]
+  rename DB NS OLD NEW` (1-row `names` update plus 1-row `txlog` insert;
+  definition hashes unchanged), `langc [--kit] export DB DIR` (writes one
+  `DIR/<namespace>.lang` per namespace in hash-dependency order; re-adding
+  the exported view gives identical definition hashes) and `langc [--kit]
+  query DB KIND [ARG]` (`name`, `hash`, `refs`, `callers`, `dependents`,
+  `type`, `find-by-signature`, `history`, emitting one JSON object per line).
+  Failures run `ROLLBACK` and print one JSON fault line naming `fault`,
+  `hash`, `name`, `constraint` and `kind`.
+- Update rules (`src/db/store.c`): every `add` records `(hash, checker_hash,
+  'typed', 'ok', 0)` in `checks`. A same-type update rehashes transitive
+  outside dependents in the same namespace via `tree_map_refs` with no checker
+  call (carrying forward only `kind = 'typed'` check rows) only when their
+  cached `checks` row matches the active `checker_hash` and their stored type,
+  term and term-referenced types stay in the strictly non-dependent
+  simply-typed fragment with no mutated defs in lambda annotations. A changed
+  `checker_hash`, an updated universe-bearing definition, or any dependent
+  outside that simply-typed fragment triggers a full re-check. A type change
+  with an outside dependent refuses with `"type constraint"` and runs
+  `ROLLBACK` unless the same file updates every affected dependent.
 
 The two host models (R4, each at most 3 GB on disk; card licenses read via
 WebFetch on 2026-12-08 under `Q-S1-10 (a)`):
@@ -253,17 +299,25 @@ The facts from `probe/CAPABILITY.md` that set the design:
   every open (SQLite section; O17).
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
-`build/fronttool`, `build/pathtool` and `build/notraptool`): 32 examples
-check, 17 parse refusals, 173 check refusals (including `REFUSE_CELL`,
-`REFUSE_TRAP`, `PATH_END`, `SYSTEM_COVER`, `GLUE_EQUIV` and domain rows),
-10 kit-only refusals, 113 evals, 32 IR lowerings, 6 IR refusals, 2 golden
-IR lowerings, 4 notrap module checks, 10 notrap bad rows, 12 spine evals,
-35 Wasm modules pass `wasm-validate`, `build/notraptool` and
-`wasm-objdump -x`, 2333 differential cases compare Wasm against `langc
-eval` with 0 mismatches and 0 traps, the SQLite probe passes, a dash scan
-forbids U+2013 and U+2014 outside `design/DESIGN.md`, and review, domain
-and path regressions pass. There is no axiom report because kit rule R2
-(`REFUSE_AXIOM`) refuses every axiom in a program. S7 adds the JS
+`build/fronttool`, `build/pathtool`, `build/notraptool`, `build/storetool`
+and `build/checkerhashtool`): 32 examples check, 17 parse refusals, 173 check
+refusals (including `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`, `SYSTEM_COVER`,
+`GLUE_EQUIV` and domain rows), 10 kit-only refusals, 113 evals, 32 IR
+lowerings, 6 IR refusals, 2 golden IR lowerings, 4 notrap module checks, 10
+notrap bad rows, 12 spine evals, 35 Wasm modules pass `wasm-validate`,
+`build/notraptool` and `wasm-objdump -x`, 2333 differential cases compare
+Wasm against `langc eval` with 0 mismatches and 0 traps, the SQLite probe
+passes, 15 S3 store checks pass (SHA-256 FIPS 180-4 vectors, alpha/comment
+invariance, FK/CHECK/`equiv`/`vectors` checks, static `src/db` R1 scan,
+multi-namespace `export` -> `add` round-trip, idempotent `add`, 1-row
+metadata `rename`, transitive same-type rehash and namespace isolation,
+type-change refusal + rollback + atomic all-dependents update, type-alias
+breakage rollback, `checker_hash` list/header/sensitivity, `checker_hash`
+invalidation, `Corrupt`/`Full`/`Busy`/blocked-`txlog` negative controls, all 8
+query kinds, and the S3 review regression suite), a dash scan forbids U+2013
+and U+2014 outside `design/DESIGN.md`, and
+review, domain and path regressions pass. There is no axiom report because
+kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in a program. S7 adds the JS
 no-`throw` scan.
 
 ## 9. Open items
@@ -331,13 +385,16 @@ O20 records the host CLI gap found by the probe.
   tests stay as regressions; S4 prunes what the base signature replaces).
   Implemented in S2.
 - O16 (`Q-S3-1`). Definition hash function and canonical tree input
-  encoding (32-byte keys in `probe/sqlite-probe.c`). Not ruled (slice S3).
+  encoding (32-byte keys in `probe/sqlite-probe.c`). RULED 2026-12-09
+  (USER): (a) SHA-256 over the canonical tree bytes with a domain tag
+  (32-byte keys). Implemented in S3.
 - O17 (`Q-S3-2`). Schema detail (`WITHOUT ROWID`, `txlog` columns,
   `vectors` key) and per-connection `PRAGMA foreign_keys = ON`.
   Probe-forced (`probe/CAPABILITY.md` SQLite section): SQLite resets
   `foreign_keys` per connection, so every open in S3 must set it alongside
-  `PRAGMA busy_timeout = 1000` and `PRAGMA user_version = 1`. Not ruled
-  (slice S3).
+  `PRAGMA busy_timeout = 1000` and `PRAGMA user_version = 1`. RULED
+  2026-12-09 (USER): (a) the schema of `probe/sqlite-probe.c` as S1 leaves
+  it. Implemented in S3.
 - O18 (`Q-S4-1`). Host form and signatures of the other base names (`Real`,
   `Name`, `top_k`, `range`), indexed/parametric families, and run-time form
   of branching `Code` trees. Probe-forced (`probe/CAPABILITY.md` section 7;
@@ -350,10 +407,10 @@ O20 records the host CLI gap found by the probe.
   cards through a summary model, not raw bytes). Not ruled (slice S5).
 - O20. Single-file CLI input and absent database, target and agent
   subcommands. Probe-forced (`probe/CAPABILITY.md` sections 1, 2 and 5):
-  `langc` accepts one file only, rejects `import` and `--json`, and outputs
-  text or Wasm only. Addressed in S3 (`add`, `export`, queries), S7 to S9
-  (`--esm`, `--txn`, `--riscv`, `--evm`) and S10 (`fmt`, `check --json`,
-  `mcp`).
+  `langc` accepted one file only, rejected `import` and `--json`, and output
+  text or Wasm only. Database verbs (`add`, `rename`, `export`, `query`) are
+  implemented in S3; target and agent verbs come in S7 to S9 (`--esm`,
+  `--txn`, `--riscv`, `--evm`) and S10 (`fmt`, `check --json`, `mcp`).
 
 ## 10. Milestones
 
@@ -364,11 +421,10 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M0, 2026-12-09): M0 is complete. S0 done at `4dba639`; S1 committed
-at `6613505`; S2 complete and staged (Q-S2-1 to Q-S2-6 ruled, Cubical TT
-kernel ported from `notary-lang` `1bcab14`, R1 no-trap checker and
-`build/notraptool` removing T-1 to T-10, cubical domain baseline `Kind`,
-`Entry`, `Addr`/`AddrRegion`, `Code` cell with `codeAssoc`/`codeSquash`,
-and `Hits (bound)`, 35 Wasm modules valid and `notraptool` clean, 2333
-differential cases with 0 mismatches and 0 traps). S3 (SQLite codebase
-database `graft.db` and atomic transactions) is next.
+Status (M1, 2026-12-09): M0 is complete (S0 at `4dba639`, S1 at `6613505`, S2
+at `fb52e86`). S3 is complete and staged (`Q-S3-1 (a)` and `Q-S3-2 (a)`
+ruled, SQLite `3.54.1` linked into `build/langc`, domain-tagged SHA-256
+hashing, `checker_hash` invalidation, typed `DbFault`, atomic `add`,
+`rename`, `export` and 8-kind `query` CLI, 15 S3 store gate checks green
+alongside all S2 counts). S4 (base signature without models, ruling `Q-S4-1`
+and pruning unused pontoon checks kept under `Q-S2-6 (a)`) is next.

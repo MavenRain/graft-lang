@@ -1,0 +1,4 @@
+-- S3 store test: base.lang with one symbol changed in pick (y for x).
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (b : Bit) => either (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) b
+def pick : Bit -> Bit -> Bit := fun (x : Bit) (y : Bit) => y

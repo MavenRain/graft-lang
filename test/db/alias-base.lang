@@ -1,0 +1,3 @@
+-- S3 store test: type alias Tw used by a dependent function.
+def Tw : Type 0 := Sum Unit Unit
+def twUse : Tw -> Unit := fun (x : Tw) => either (fun (u : Unit) => u) (fun (u : Unit) => u) x

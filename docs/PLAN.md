@@ -90,6 +90,20 @@ The USER ruled these on 2026-12-09 (S2 STEP 1, two dialogs).
   stay as regressions; S4 prunes what the `graft-lang` base signature
   replaces.
 
+### The S3 rulings
+
+The USER ruled these on 2026-12-09 (S3 STEP 1, one dialog).
+
+- Q-S3-1 (a). The definition hash is SHA-256 over the canonical syntax tree
+  bytes, with a domain tag in front of the bytes. A key has 32 bytes, as in
+  `probe/sqlite-probe.c`.
+- Q-S3-2 (a). The schema is the schema of `probe/sqlite-probe.c` as S1
+  leaves it: 6 tables, `WITHOUT ROWID` keys, 32-byte blob `CHECK`s, a
+  1536-byte `vec` keyed by `(def_hash, model_hash)`, and the `txlog` columns
+  `id`, `repointed`, `new_hashes`, `root_hash` and `counts`. Each open sets
+  `PRAGMA foreign_keys = ON` and a `1000 ms` busy timeout, and checks
+  `PRAGMA user_version = 1`.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -124,11 +138,11 @@ slice that adds the target or the operation rules its row):
 | E-7 | Out-of-gas or invalid-opcode trap in EVM bytecode | Fixed-size anchor storage slots, static gas bound and total ABI error return data (`tcc-evm-anchor` precedent). |
 | E-8 | Out of memory or divergence | Structural recursion only; static bounds on `top_k` (Q-S1-5), model disk sizes (at most 3 GB each) and host memory buffers. |
 
-## 3. The codebase database (R5; engine ruled, schema draft)
+## 3. The codebase database (R5, ruled)
 
-The engine is ruled (Q-S1-6 (a)). The schema is a draft until S3 (Q-S3-1
-and Q-S3-2 in section 11); `probe/sqlite-probe.c` is the S1 schema draft
-source. The codebase is one SQLite
+The engine is ruled (Q-S1-6 (a)). The hash and the schema are ruled
+(Q-S3-1 (a) and Q-S3-2 (a), section 1): SHA-256 with a domain tag, and the
+schema of `probe/sqlite-probe.c`. The codebase is one SQLite
 file (`graft.db`), built from the SQLite amalgamation (`3.54.1`) with TinyCC
 and `-DSQLITE_DISABLE_INTRINSIC` (precedent: `notary-lang` and
 `trustee-lang` `docs/PLAN.md` section 3). Every open checks
@@ -146,19 +160,29 @@ and `-DSQLITE_DISABLE_INTRINSIC` (precedent: `notary-lang` and
 
 - Storing `checker_hash` in `checks` keeps cached check verdicts valid until
   the checker itself changes (`notary-lang` and `trustee-lang` precedent).
-- The hash input is the canonical syntax tree (`langc fmt` normal form) with
-  each reference replaced by its target hash and each inferred type stored.
-- `langc add FILE` parses, checks, stores vectors (M1) and inserts in one
-  transaction (`BEGIN IMMEDIATE` to `COMMIT`). On failure it runs `ROLLBACK`
-  and emits one concise JSON fault naming the hash, name and constraint.
-- Same type: transitive dependents get new rows with new hashes and stored
-  types; only affected tests, contracts and proofs run again.
+- The hash input is the binary canonical checked Core tree emitted by
+  `tree_encode` (`src/db/tree.c`) with domain tag `graft-lang/def/v1` (each
+  program reference replaced by its 32-byte target hash and `type_hash`
+  appended for terms); `langc fmt` normal form (S10) is the M1 embedding
+  input.
+- `langc [--kit] add DB FILE` parses, checks, stores vectors (M1, S5) and
+  inserts in one transaction (`BEGIN IMMEDIATE` to `COMMIT`). On failure it
+  runs `ROLLBACK` and emits one concise JSON fault naming the hash, name and
+  constraint.
+- `langc [--kit] rename DB NS OLD NEW` updates 1 `names` row and inserts 1
+  `txlog` row without changing definition hashes.
+- Same type: simply-typed transitive dependents get new rows with new hashes
+  and stored types (carrying forward only `kind = 'typed'` checks); dependent,
+  cubical, indexed, evidence or universe-bearing updates re-check cleanly;
+  only affected tests, contracts and proofs run again.
 - New type: the commit refuses until the same transaction updates and checks
   each affected dependent.
-- `langc export DIR` writes one text view per namespace. `langc add` reads
-  the exported view back to the exact same hashes (a gate row).
-- Agent queries: `name`, `hash`, `refs`, `callers`, `dependents`, `type`,
-  `find-by-signature`, `history` (one JSON object per line).
+- `langc [--kit] export DB DIR` writes one text view per namespace
+  (`DIR/<namespace>.lang`). `langc add` reads the exported view back to the
+  exact same hashes (a gate row).
+- Agent queries (`langc [--kit] query DB KIND [ARG]`): `name`, `hash`, `refs`,
+  `callers`, `dependents`, `type`, `find-by-signature`, `history` (one JSON
+  object per line).
 
 ## 4. The type formers (R2, ruled)
 
@@ -312,7 +336,7 @@ shape). Not selected: Native C99 unit, Lean 4 export.
 
 | Item | Place |
 |---|---|
-| One canonical form per operation, `langc fmt` | `src/fmt.c`; fixed point on each example; canonical hash and `embed` input |
+| One canonical form per operation, `langc fmt` | `src/fmt.c`; fixed point on each example; `embed` input |
 | `langc check --json` with fix hints and counts (parsed, typed, laws discharged) | `src/main.c`, `docs/CHECK-JSON.md` |
 | Database queries for agents (`callers`, `dependents`, `type`, `find-by-signature`, `name`, `hash`, `refs`, `history`) | `langc query`, also as MCP tools |
 | `SKILL.md` with 3 to 5 graded examples | `SKILL.md` |
@@ -409,7 +433,8 @@ and section 1 has the ruling.
 ### Questions for later slices
 
 S1 had no question for these drafts. Each question is open until the slice
-in its name. S2 ruled Q-S2-1 to Q-S2-6 (section 1).
+in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
+(section 1).
 
 - Q-S2-1. RULED 2026-12-09 (USER): (a).
   (section 2, T-1). Arithmetic with no overflow trap. (a) A `Nat`
@@ -446,11 +471,13 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 (section 1).
   `REFUSE_LAW`, `REFUSE_MAP`). (a) Port the `notary-lang` S2 source as is
   (its tests stay as regressions) and prune in S4 when the base signature
   replaces them. (b) Prune the pontoon checks in S2.
-- Q-S3-1 (section 3). The definition hash function and its input encoding.
+- Q-S3-1. RULED 2026-12-09 (USER): (a).
+  (section 3). The definition hash function and its input encoding.
   (a) SHA-256 over the canonical tree bytes with a domain tag (the S1
   probe uses 32-byte keys). (b) BLAKE3. (c) Keccak-256, the native hash of
   the EVM anchor.
-- Q-S3-2 (section 3). The schema detail: column types, `WITHOUT ROWID`,
+- Q-S3-2. RULED 2026-12-09 (USER): (a).
+  (section 3). The schema detail: column types, `WITHOUT ROWID`,
   the `txlog` columns and the `vectors` key. (a) The schema of
   `probe/sqlite-probe.c` as S1 leaves it. (b) Revise the schema in S3.
 - Q-S4-1 (section 7). The other base names. `design/DESIGN.md` gives no

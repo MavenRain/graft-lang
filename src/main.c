@@ -1,11 +1,18 @@
-/* The langc command line. SHARED by the tcc kits.
-   Exit 0: ok. Exit 1: the program is refused. Exit 2: usage or IO. */
+/* The langc command line.
+   Exit 0: ok. Exit 1: the program or store verb is refused. Exit 2: usage or IO. */
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "checker_hash.h"
+#include "db/db.h"
+#include "db/export.h"
+#include "db/query.h"
+#include "db/store.h"
 #include "front/check.h"
 #include "front/front.h"
+#include "front/lexer.h"
 #include "front/lower.h"
 #include "target.h"
 
@@ -17,11 +24,21 @@ typedef enum {
   CMD_IR,
   CMD_ABI,
   CMD_BUILD,
+  CMD_ADD,
+  CMD_RENAME,
+  CMD_EXPORT,
+  CMD_QUERY,
 } Command;
 
 typedef struct {
   Command command;
   const char *prog_path;
+  const char *db_path;
+  const char *ns;
+  const char *old_name;
+  const char *new_name;
+  const char *query_kind;
+  const char *query_arg;
   const char *entry;
   char **args;
   int arg_count;
@@ -39,6 +56,10 @@ static const struct {
   {"ir", CMD_IR},
   {"abi", CMD_ABI},
   {"build", CMD_BUILD},
+  {"add", CMD_ADD},
+  {"rename", CMD_RENAME},
+  {"export", CMD_EXPORT},
+  {"query", CMD_QUERY},
 };
 
 static int usage(FILE *err) {
@@ -47,6 +68,10 @@ static int usage(FILE *err) {
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
+        "       langc [--kit] add DB FILE\n"
+        "       langc [--kit] rename DB NS OLD NEW\n"
+        "       langc [--kit] export DB DIR\n"
+        "       langc [--kit] query DB KIND [ARG]\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -76,23 +101,53 @@ static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) 
 static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
   memset(opt, 0, sizeof *opt);
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
-    return diag_fail(diag, "USAGE", NULL, "expected a command and a program path");
+    return diag_fail(diag, "USAGE", NULL, "expected a command and arguments");
   }
-  opt->prog_path = argv[2];
   switch (opt->command) {
     case CMD_CHECK:
     case CMD_IR:
     case CMD_ABI:
+      opt->prog_path = argv[2];
       /* abi has one form: the name of each entry, one for each line. */
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_EVAL:
+      opt->prog_path = argv[2];
       if (argc < 4) return diag_fail(diag, "USAGE", NULL, "eval needs a definition name");
       opt->entry = argv[3];
       opt->args = argv + 4;
       opt->arg_count = argc - 4;
       return 1;
     case CMD_BUILD:
+      opt->prog_path = argv[2];
       return parse_build_options(argc, argv, opt, diag);
+    case CMD_ADD:
+      if (argc != 4) return diag_fail(diag, "USAGE", NULL, "add needs DB FILE");
+      opt->db_path = argv[2];
+      opt->prog_path = argv[3];
+      return 1;
+    case CMD_RENAME:
+      if (argc != 6) return diag_fail(diag, "USAGE", NULL, "rename needs DB NS OLD NEW");
+      opt->db_path = argv[2];
+      opt->ns = argv[3];
+      opt->old_name = argv[4];
+      opt->new_name = argv[5];
+      return 1;
+    case CMD_EXPORT:
+      if (argc != 4) return diag_fail(diag, "USAGE", NULL, "export needs DB DIR");
+      if (argv[3][0] == '\0') return diag_fail(diag, "USAGE", NULL, "export DIR must not be empty");
+      opt->db_path = argv[2];
+      opt->out_path = argv[3];
+      return 1;
+    case CMD_QUERY:
+      if (argc < 4 || argc > 5) return diag_fail(diag, "USAGE", NULL, "query needs DB KIND [ARG]");
+      opt->db_path = argv[2];
+      opt->query_kind = argv[3];
+      opt->query_arg = argc == 5 ? argv[4] : NULL;
+      if (!query_form_known(opt->query_kind))
+        return diag_fail(diag, "USAGE", NULL, "unknown query kind '%s'", opt->query_kind);
+      if (opt->query_arg == NULL && !query_form_optional_arg(opt->query_kind))
+        return diag_fail(diag, "USAGE", NULL, "query '%s' needs an argument", opt->query_kind);
+      return 1;
   }
   return 0;
 }
@@ -112,6 +167,214 @@ static int read_source(Arena *arena, const char *path, char **out, size_t *len, 
   return 1;
 }
 
+/* Extracts the namespace stem from FILE: "dir/codebase.lang" -> "codebase". */
+static const char *file_namespace(Arena *arena, const char *path) {
+  const char *base = path;
+  const char *p;
+  size_t len;
+  if (path == NULL) return NULL;
+  for (p = path; *p != '\0'; p++) {
+    if (*p == '/' || *p == '\\') base = p + 1;
+  }
+  len = strlen(base);
+  if (len > 5u && strcmp(base + len - 5u, ".lang") == 0) {
+    len -= 5u;
+  } else {
+    const char *dot = strrchr(base, '.');
+    if (dot != NULL && dot > base) len = (size_t)(dot - base);
+  }
+  if (len == 0u) return NULL;
+  if ((len == 1u && base[0] == '.') || (len == 2u && base[0] == '.' && base[1] == '.')) return NULL;
+  return arena_strndup(arena, base, len);
+}
+
+typedef struct {
+  Arena *arena;
+  const char *path;
+  const char *text;
+  size_t len;
+  CheckMode mode;
+  Machine m2;
+  Diag diag;
+} AddCtx;
+
+static const char *diag_fault_name(const Diag *diag) {
+  if (diag == NULL || strcmp(diag->def, "-") == 0) return "";
+  return diag->def;
+}
+
+static Machine *add_recheck(void *ctx, sqlite3 *db, const char *ns, const Machine *m,
+                            const unsigned char *keep, uint32_t keep_count,
+                            FILE *out, int *printed_flag) {
+  AddCtx *c = ctx;
+  char *printed = NULL;
+  size_t printed_len = 0;
+  char *joined;
+  size_t joined_len;
+  char constraint[128];
+  DeclList decls;
+  int rc = export_text(db, m, c->mode, c->arena, ns, keep, keep_count, "add",
+                       &printed, &printed_len, out);
+  if (rc == 1) {
+    if (printed_flag != NULL) *printed_flag = 1;
+    return NULL;
+  }
+  joined = rc == 0 ? arena_alloc(c->arena, c->len + printed_len + 2u) : NULL;
+  if (joined == NULL) {
+    free(printed);
+    store_fault_line(out, "add", NULL, "", "Full", STORE_KIND_DB);
+    if (printed_flag != NULL) *printed_flag = 1;
+    return NULL;
+  }
+  joined_len = c->len + 1u + printed_len;
+  memcpy(joined, c->text, c->len);
+  joined[c->len] = '\n';
+  if (printed_len != 0u) memcpy(joined + c->len + 1u, printed, printed_len);
+  joined[joined_len] = '\0';
+  free(printed);
+  diag_init(&c->diag);
+  if (front_load(c->arena, c->path, joined, joined_len, &decls, &c->diag)
+      && check_program(c->arena, &decls, &c->m2, &c->diag, c->mode)) {
+    return &c->m2;
+  }
+  snprintf(constraint, sizeof constraint, "re-check: %s", c->diag.code == NULL ? "?" : c->diag.code);
+  store_fault_line(out, "add", NULL, diag_fault_name(&c->diag), constraint, STORE_KIND_DEFINITION);
+  if (printed_flag != NULL) *printed_flag = 1;
+  return NULL;
+}
+
+static int add_command(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  const char *ns = file_namespace(arena, opt->prog_path);
+  DeclList decls;
+  Machine machine;
+  sqlite3 *db = NULL;
+  DbFault fault = DB_FAULT_CORRUPT;
+  AddCtx ctx;
+  int rc;
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  if (ns == NULL) {
+    store_fault_line(stdout, "add", NULL, "", "bad namespace", STORE_KIND_DEFINITION);
+    return 1;
+  }
+  if (!front_load(arena, opt->prog_path, text, len, &decls, diag)
+      || !check_program(arena, &decls, &machine, diag, opt->mode)) {
+    store_fault_line(stdout, "add", NULL, diag_fault_name(diag),
+                     diag->code != NULL ? diag->code : "CHECK", STORE_KIND_DEFINITION);
+    return 1;
+  }
+  if (db_open_fault(&db, opt->db_path, DB_OPEN_WRITE, &fault) != DB_OK) {
+    store_fault_line(stdout, "add", NULL, "", db_fault_text(fault), STORE_KIND_DB);
+    return 1;
+  }
+  memset(&ctx, 0, sizeof ctx);
+  ctx.arena = arena;
+  ctx.path = opt->prog_path;
+  ctx.text = text;
+  ctx.len = len;
+  ctx.mode = opt->mode;
+  rc = store_add(db, ns, &machine, CHECKER_HASH, add_recheck, &ctx, stdout);
+  db_close(db);
+  return rc;
+}
+
+typedef struct {
+  Arena *arena;
+  CheckMode mode;
+} RenameCheckCtx;
+
+/* Checks that NEW_NAME is one valid non-reserved guest identifier without any
+ * SQLite writes, so rename keeps its 1-row metadata update. */
+static int rename_name_check(void *ctx, const char *new_name) {
+  static const char pre[] = "def ";
+  static const char suf[] = " : Unit := unit\n";
+  RenameCheckCtx *c = ctx;
+  size_t nlen;
+  TokenList toks;
+  Diag local_diag;
+  char *probe;
+  size_t probe_len;
+  DeclList decls;
+  Machine m;
+  if (new_name == NULL || new_name[0] == '\0') return 0;
+  nlen = strlen(new_name);
+  diag_init(&local_diag);
+  if (!lex_source(c->arena, "<rename>", new_name, nlen, &toks, &local_diag)) return 0;
+  if (toks.count != 2u || toks.items[0].kind != TOK_IDENT || toks.items[0].len != nlen) return 0;
+  probe_len = (sizeof pre - 1u) + nlen + (sizeof suf - 1u);
+  probe = arena_alloc(c->arena, probe_len + 1u);
+  if (probe == NULL) return 0;
+  snprintf(probe, probe_len + 1u, "%s%s%s", pre, new_name, suf);
+  diag_init(&local_diag);
+  return front_load(c->arena, "<rename>", probe, probe_len, &decls, &local_diag)
+      && check_program(c->arena, &decls, &m, &local_diag, c->mode);
+}
+
+static int rename_command(const Options *opt, Arena *arena) {
+  sqlite3 *db = NULL;
+  DbFault fault = DB_FAULT_CORRUPT;
+  RenameCheckCtx rctx;
+  int rc;
+  if (db_open_fault(&db, opt->db_path, DB_OPEN_WRITE_EXISTING, &fault) != DB_OK) {
+    store_fault_line(stdout, "rename", NULL, "", db_fault_text(fault), STORE_KIND_DB);
+    return 1;
+  }
+  rctx.arena = arena;
+  rctx.mode = opt->mode;
+  rc = store_rename(db, opt->ns, opt->old_name, opt->new_name, rename_name_check, &rctx, stdout);
+  db_close(db);
+  return rc;
+}
+
+static int load_domain_only(Arena *arena, CheckMode mode, Machine *machine, Diag *diag) {
+  DeclList decls;
+  return front_load(arena, "<domain>", "", 0u, &decls, diag)
+      && check_program(arena, &decls, machine, diag, mode);
+}
+
+static int export_command(const Options *opt, Arena *arena, Diag *diag) {
+  Machine machine;
+  sqlite3 *db = NULL;
+  DbFault fault = DB_FAULT_CORRUPT;
+  int rc;
+  if (!load_domain_only(arena, opt->mode, &machine, diag)) {
+    store_fault_line(stdout, "export", NULL, "", diag->code != NULL ? diag->code : "CHECK", STORE_KIND_DEFINITION);
+    return 1;
+  }
+  if (db_open_fault(&db, opt->db_path, DB_OPEN_READ, &fault) != DB_OK) {
+    store_fault_line(stdout, "export", NULL, "", db_fault_text(fault), STORE_KIND_DB);
+    return 1;
+  }
+  rc = export_program(db, &machine, opt->mode, arena, opt->out_path, stdout);
+  db_close(db);
+  return rc;
+}
+
+static int query_command(const Options *opt, Arena *arena, Diag *diag) {
+  Machine machine;
+  sqlite3 *db = NULL;
+  DbFault fault = DB_FAULT_CORRUPT;
+  QueryEnv env;
+  int rc;
+  if (!load_domain_only(arena, opt->mode, &machine, diag)) {
+    store_fault_line(stdout, "query", NULL, "", diag->code != NULL ? diag->code : "CHECK", STORE_KIND_DEFINITION);
+    return 1;
+  }
+  if (db_open_fault(&db, opt->db_path, DB_OPEN_READ, &fault) != DB_OK) {
+    store_fault_line(stdout, "query", NULL, "", db_fault_text(fault), STORE_KIND_DB);
+    return 1;
+  }
+  env.arena = arena;
+  env.domain = &machine;
+  env.mode = opt->mode;
+  env.diag = NULL;
+  env.out_limit = 0u;
+  rc = query_run_env(db, &env, opt->query_kind, opt->query_arg, stdout);
+  db_close(db);
+  return rc;
+}
+
 /* Lowers the entries, then runs the ir, abi or build command. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
@@ -129,6 +392,10 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_CHECK:
     case CMD_EVAL:
     case CMD_BUILD:
+    case CMD_ADD:
+    case CMD_RENAME:
+    case CMD_EXPORT:
+    case CMD_QUERY:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -140,10 +407,26 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   char *text = NULL;
   size_t len = 0;
-  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
   DeclList decls;
-  if (!front_load(arena, opt->prog_path, text, len, &decls, diag)) return 1;
   Machine machine;
+  switch (opt->command) {
+    case CMD_ADD:
+      return add_command(opt, arena, diag);
+    case CMD_RENAME:
+      return rename_command(opt, arena);
+    case CMD_EXPORT:
+      return export_command(opt, arena, diag);
+    case CMD_QUERY:
+      return query_command(opt, arena, diag);
+    case CMD_CHECK:
+    case CMD_EVAL:
+    case CMD_IR:
+    case CMD_ABI:
+    case CMD_BUILD:
+      break;
+  }
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  if (!front_load(arena, opt->prog_path, text, len, &decls, diag)) return 1;
   if (!check_program(arena, &decls, &machine, diag, opt->mode)) return 1;
   switch (opt->command) {
     case CMD_CHECK:
@@ -154,6 +437,10 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_IR:
     case CMD_ABI:
     case CMD_BUILD:
+    case CMD_ADD:
+    case CMD_RENAME:
+    case CMD_EXPORT:
+    case CMD_QUERY:
       break;
   }
   return run_target(opt, &machine, diag);
@@ -173,6 +460,6 @@ int main(int argc, char **argv) {
   arena_init(&arena, ARENA_LIMIT_BYTES);
   int status = run(&opt, &arena, &diag);
   arena_release(&arena);
-  if (status != 0) diag_print(&diag, stderr);
+  if (status != 0 && diag.set) diag_print(&diag, stderr);
   return status;
 }

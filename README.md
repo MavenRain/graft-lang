@@ -8,8 +8,9 @@ definition has the hash of its syntax tree as its key. Text files are an
 input format and an export view.
 
 It comes from lang-template with the tcc-wasm host (TinyCC). Status: M0
-complete (slices S0 to S2: seed, probes, Cubical TT kernel port, R1 no-trap
-checker and cubical domain baseline). `docs/PLAN.md` holds the rulings, the
+complete (slices S0 to S2) and M1 slice S3 complete (SQLite `3.54.1`
+codebase database `graft.db`, SHA-256 content hashing, atomic `add`/`rename`/
+`export` and 8-kind `query` CLI). `docs/PLAN.md` holds the rulings, the
 readings, the slices and the open questions.
 
 ## When to use graft-lang (draft)
@@ -28,7 +29,7 @@ readings, the slices and the open questions.
 - `docs/PLAN.md`: the rulings, the readings, the slices and the open
   questions.
 - `AGENTS.md`: how an agent uses the language (draft).
-- `SPEC.md`: the specification (draft at slice S2).
+- `SPEC.md`: the specification (draft at slice S3).
 - `formers/FORMERS.md`: the type formers. `formers/tcc-wasm.md` gives their
   status on the tcc-wasm host.
 - `probe/CAPABILITY.md`: the host probe.

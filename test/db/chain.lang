@@ -1,0 +1,5 @@
+-- S3 store test: 3-level dependency chain (swap -> twice -> quad).
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (b : Bit) => either (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) b
+def twice : Bit -> Bit := fun (b : Bit) => swap (swap b)
+def quad : Bit -> Bit := fun (b : Bit) => twice (twice b)

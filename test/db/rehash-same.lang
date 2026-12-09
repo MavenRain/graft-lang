@@ -1,0 +1,3 @@
+-- S3 store test: same-type update of swap (triggers rehash of twice and quad).
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Bit := fun (b : Bit) => b

@@ -1,0 +1,3 @@
+-- S3 store test: export dependency order (alpha sorts before zeta and uses it).
+def zeta : Unit -> Unit := fun (u : Unit) => u
+def alpha : Unit -> Unit := fun (u : Unit) => zeta u

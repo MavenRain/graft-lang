@@ -1,0 +1,2 @@
+-- S3 store test: breaking type alias update (recheck must fail and roll back).
+def Tw : Type 0 := Unit

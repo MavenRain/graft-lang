@@ -1,0 +1,5 @@
+-- S3 store test: type change of swap updating all affected dependents together.
+def Bit : Type 0 := Sum Unit Unit
+def swap : Bit -> Unit := fun (b : Bit) => unit
+def twice : Bit -> Unit := fun (b : Bit) => swap b
+def quad : Bit -> Unit := fun (b : Bit) => twice b
