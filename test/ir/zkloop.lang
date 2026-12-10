@@ -1,0 +1,9 @@
+-- S8 U3 (Q-S8-4 (a)): a run-time-count fold whose body allocates checked
+-- mulFits evidence has no static heap bound. `langc --kit check` accepts it;
+-- `langc --kit ir` and `langc --kit build --riscv` refuse it with REFUSE_LOWER.
+def zkLoop : (n x : Nat) -> Nat :=
+  fun (n x : Nat) =>
+    fold
+      (fun (h : Nat) =>
+        option 0 (fun (w : MulFits h 65599) => natMul h 65599 w) (mulFits h 65599))
+      x n

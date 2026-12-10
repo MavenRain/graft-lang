@@ -206,6 +206,38 @@ Q-S7-4 on 2026-12-10 (S7 STEP 1, one dialog).
   codebase root reuses `"db"` / `"stale codebase"` (so a second apply of the
   same document faults stale); law failure uses `"law"`.
 
+### The S8 rulings
+
+The USER accepted S7 commit `479819a` (tree `5b6d046a`) as the S8 baseline, and
+ruled Q-S8-1 to Q-S8-4 on 2026-12-10 (S8 STEP 1, one dialog).
+
+- Q-S8-1 (a). `--riscv` CLI, atomic output and `PT_NOTE` name. `langc [--kit]
+  build PROG --riscv -o OUT`; refuse `--riscv` with `--wasm`, `--esm` or
+  `--runtime` with typed `USAGE` faults (exit 2; `build --txn` is already
+  refused). Write the ELF64 image to a sibling temporary file
+  (`.graft-riscv.XXXXXX`) and rename on success so a refused build keeps any
+  existing file at `OUT`. The ELF `PT_NOTE` segment uses name `GRAFT` (`namesz`
+  6, padded to 8 bytes, type 1) with the `notary-lang` entry-table descriptor
+  layout.
+- Q-S8-2 (a). RISC-V total division/remainder and heap bounds. `IR_OP_DIV` by 0
+  returns the dividend (`sltiu t1,a0,1; or t2,a0,t1; divu a0,a1,t2`, matching
+  Wasm and ESM under `Q-S7-2 (a)`), and `IR_OP_MOD` by 0 returns 0. Heap loads
+  and allocations keep the Wasm policy (static per-entry `heap_words` bound
+  verified at emit time, no run-time bounds check; any out-of-range access in a
+  mutated image faults `RV_MEM` in `build/rvtool`).
+- Q-S8-3 (a). SP1 v6.3.1 public-value record and epilogue. Every entry commits
+  one fixed 16-byte `[status u64, value u64]` little-endian record (status 0 =
+  ok, 1 = `Refused` for a `Flag` argument >= 2, 2 = bad host hint or arity) via
+  `WRITE` (fd 13), in-guest SHA-256 over the 16 bytes, 8 `COMMIT` syscalls
+  (`0x10`), 8 `COMMIT_DEFERRED_PROOFS` syscalls (`0x1A`) and `HALT 0` (`0x00`).
+- Q-S8-4 (a). Rewrite-core zkVM guest coverage. Add `examples/zkcore.lang`
+  (listed in `examples/kit.txt`) implementing the Nat-word rewrite core
+  (`hash2`, `hash4`, `topAt`, `splice`, `checkSplice`, `checkMid`, `checkOff`;
+  1510 grid cases) and the refusal fixture `test/ir/zkloop.lang` (run-time
+  count fold allocating checked `mulFits` evidence -> `REFUSE_LOWER`). A full
+  SHA-256 / 768-vector zkVM guest is deferred until IR bitwise operations and
+  indexed arrays exist.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -428,15 +460,16 @@ Laws (draft, checked in S6):
 
 The seed kit accepted `langc build PROG -o OUT [--runtime]` for Wasm only.
 Slice S7 implements the three T1 run targets (`Q-S7-1` to `Q-S7-4` all (a));
-slices S8 and S9 add the two T2 proof forms. Not selected: Native C99 unit,
-Lean 4 export.
+slice S8 implements the T2 RISC-V zkVM ELF proof form (`Q-S8-1` to `Q-S8-4` all
+(a)); slice S9 adds the T2 EVM anchor bytecode proof form. Not selected: Native
+C99 unit, Lean 4 export.
 
 | Group | Target | CLI flag | Form (T1, T2 and M6) | Gate row |
 |---|---|---|---|---|
-| T1 | Wasm module | `build --wasm -o OUT` | Kit Wasm writer with no trap opcodes (default when flag omitted); `embed` and `apply` are inputs or host imports | `wasm-validate` + `notraptool` scan; 3-way differential grid, 0 mismatches |
-| T1 | JS ES module | `build --esm -o OUT` | Port of `notary-lang` S5 emitter with `BigInt` words, matching `Flag` ABI, guarded `div`/`mod` and heap bounds, and zero `throw` | `esmtool` + `rg` no-`throw` scan; 13 bad rows; Node matches Wasm and eval on the grid |
+| T1 | Wasm module | `build --wasm -o OUT` | Kit Wasm writer with no trap opcodes (default when flag omitted); `embed` and `apply` are inputs or host imports | `wasm-validate` + `notraptool` scan; 4-way differential grid, 0 mismatches |
+| T1 | JS ES module | `build --esm -o OUT` | Port of `notary-lang` S5 emitter with `BigInt` words, matching `Flag` ABI, guarded `div`/`mod` and heap bounds, and zero `throw` | `esmtool` + `rg` no-`throw` scan; 13 bad rows; Node matches Wasm, RISC-V and eval on the grid |
 | T1 | JSON transaction | `rewrite ... --txn OUT` + `apply-txn DB TXN` | Deterministic `graft-lang/txn/v1` document emitted by dry-run `rewrite`; `apply-txn` parses totally, re-derives and commits atomically or rolls back | Schema, replay, idempotence, rollback and R1 static scans |
-| T2 | RISC-V zkVM ELF | `--riscv` | Deterministic rewrite core (hashing, `top_k` over stored vectors, fill boundary check) as a zkVM guest (ABI ruled in Q-S1-7) | Emulator matches eval on the grid; instruction allowlist |
+| T2 | RISC-V zkVM ELF | `build --riscv -o OUT` | Static RV64IM ELF64 for SP1 v6.3.1 (six pinned syscalls, `GRAFT` `PT_NOTE`, 16-byte SHA-256 public-value commit epilogue, total DIV/0 = x, MOD/0 = 0, static heap); `examples/zkcore.lang` Nat-word rewrite core (hashing, `top_k`, fill boundary) + `test/ir/zkloop.lang` refusal (`Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4`) | `rvtool --check` allowlist + 4-way differential grid (3842 cases, 0 mismatches); 71 bad rows; 28 + 2 `rvchecktool` rows; 2 byte pins; R1 scan |
 | T2 | EVM bytecode | `--evm` | Contract anchoring codebase root hashes and name repoints on chain (`tcc-evm-anchor` precedent; shape ruled in Q-S1-8) | EVM test suite passes (skips cleanly if `evm` absent) |
 
 ## 9. The agent surface (A1)
@@ -674,3 +707,29 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   mismatch`, `empty transaction`), stale root reuses `"db"` / `"stale
   codebase"` (second apply faults stale), law failure uses `"law"`. (b) Trust
   document hashes without re-checking.
+- Q-S8-1. RULED 2026-12-10 (USER): (a).
+  (section 8, `--riscv` CLI, atomic output and `PT_NOTE` name). (a) `langc
+  [--kit] build PROG --riscv -o OUT`, refusing `--riscv` with `--wasm`, `--esm`
+  or `--runtime` (`USAGE`, exit 2; `build --txn` already refused), writing to a
+  sibling temporary file and renaming so a refused build keeps the old `OUT`,
+  with `PT_NOTE` name `GRAFT` (`namesz` 6) and the `notary-lang` entry-table
+  layout. (b) Take `--riscv OUT` without `-o` or keep note name `NOTARY`.
+- Q-S8-2. RULED 2026-12-10 (USER): (a).
+  (section 8, RISC-V total division/remainder and heap bounds). (a) `DIV` by 0
+  returns the dividend (matching Wasm and ESM under `Q-S7-2 (a)`), `MOD` by 0
+  returns 0, and heap loads/allocations keep the Wasm static-bound policy (no
+  run-time bounds check; out-of-range faults `RV_MEM` in `build/rvtool`). (b)
+  Mask `DIV` by 0 to 0 or emit per-load run-time bounds checks.
+- Q-S8-3. RULED 2026-12-10 (USER): (a).
+  (section 8, SP1 v6.3.1 public-value commitment record). (a) Fixed 16-byte
+  `[status u64, value u64]` record for every entry (0 ok, 1 `Refused` for `Flag`
+  >= 2, 2 bad hint), committed via `WRITE` fd 13, in-guest SHA-256, 8 `COMMIT`,
+  8 `COMMIT_DEFERRED_PROOFS` and `HALT 0`. (b) Commit 8 bytes for Nat-only
+  entries.
+- Q-S8-4. RULED 2026-12-10 (USER): (a).
+  (section 8, rewrite-core zkVM guest coverage). (a) Add `examples/zkcore.lang`
+  (Nat-word core: `hash2`, `hash4`, `topAt`, `splice`, `checkSplice`,
+  `checkMid`, `checkOff`, 1510 grid cases) listed in `examples/kit.txt` plus
+  refusal `test/ir/zkloop.lang`; defer a real SHA-256 / 768-vector guest until
+  IR bitwise ops and indexed arrays exist. (b) Extend the IR with bitwise ops
+  and arrays in S8.

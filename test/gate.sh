@@ -178,6 +178,7 @@ ir_refused tree.lang "REFUSE_RUNTIME_TREE: tips: "
 ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
 ir_refused hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
+ir_refused zkloop.lang "REFUSE_LOWER: zkLoop: heap use has no static bound"
 echo "ir refusals: $irrefusals checked"
 
 # The IR lowerings (S3): `langc
@@ -236,12 +237,22 @@ if [ "$status" -ne 0 ] || ! cmp -s "$tmp/block.wasm" "$tmp/block-flag.wasm"; the
   echo "FAIL build block --wasm: want exit 0 and byte-identical module, got exit $status"
   fail=$((fail + 1))
 fi
-# Build target flag refusals (S7, Q-S7-1 (a), Q-S7-3 (a)): exit 2 USAGE.
-for bad_args in "--wasm --esm -o $tmp/bad.out" "--esm --runtime -o $tmp/bad.out" "--txn $tmp/bad.txn"; do
+# Build target flag refusals (S7/S8, Q-S7-1 (a), Q-S7-3 (a), Q-S8-1 (a)): exit 2 USAGE.
+for bad_args in \
+  "--wasm --esm -o $tmp/bad.out" \
+  "--esm --runtime -o $tmp/bad.out" \
+  "--txn $tmp/bad.txn" \
+  "--wasm --riscv -o $tmp/bad.out" \
+  "--esm --riscv -o $tmp/bad.out" \
+  "--riscv --runtime -o $tmp/bad.out" \
+  "--riscv --txn $tmp/bad.txn" \
+  "--riscv"
+do
+  rm -f "$tmp/bad.out" "$tmp/bad.txn"
   status=0
   build/langc --kit build test/ir/natops.lang $bad_args 2>"$tmp/err" || status=$?
-  if [ "$status" -ne 2 ] || ! rg -q 'USAGE' "$tmp/err"; then
-    echo "FAIL build flag refusal ($bad_args): want exit 2 USAGE, got exit $status: $(head -n 1 "$tmp/err")"
+  if [ "$status" -ne 2 ] || ! rg -q 'USAGE' "$tmp/err" || [ -e "$tmp/bad.out" ] || [ -e "$tmp/bad.txn" ]; then
+    echo "FAIL build flag refusal ($bad_args): want exit 2 USAGE and no output, got exit $status: $(head -n 1 "$tmp/err")"
     fail=$((fail + 1))
   fi
 done
@@ -309,13 +320,15 @@ addrTrap 4
 EOF
 echo "spine evals: $spineevals checked"
 
-# The Wasm and ESM targets: each module builds and passes static no-trap /
-# no-throw validation. Then the three-way differential: on the grid of
-# test/grid.awk, `langc eval`, Wasm (`run-wasm.mjs`) and ESM (`run-esm.mjs`)
-# give the same result for each entry. Any trap, throw or divergence fails
-# (Q-S2-5 (a), Q-S7-1 (a), Q-S7-2 (a)). A file in test/ir/ takes --kit.
+# The Wasm, ESM and RISC-V targets: each module builds and passes static
+# no-trap / no-throw / RV64IM allowlist validation. Then the four-way
+# differential: on the grid of test/grid.awk, `langc eval`, Wasm
+# (`run-wasm.mjs`), ESM (`run-esm.mjs`) and RISC-V (`rvtool --run`) give the
+# same result for each entry. Any trap, throw or divergence fails (Q-S2-5 (a),
+# Q-S7-1 (a), Q-S7-2 (a), Q-S8-1 (a), Q-S8-2 (a)). A file in test/ir/ takes --kit.
 wasms=0
 esms=0
+riscvs=0
 cases=0
 mismatches=0
 difkit() {
@@ -328,6 +341,7 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
   base=$(basename "$f" .lang)
   w="$tmp/$base.wasm"
   mjs="$tmp/$base.mjs"
+  elf="$tmp/$base.elf"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
     ! build/notraptool "$w" 2>>"$tmp/w.err" ||
@@ -354,6 +368,26 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
+  rm -f "$elf"
+  if ! build/langc $(difkit "$f") build "$f" --riscv -o "$elf" 2>"$tmp/rv.err"; then
+    echo "FAIL riscv emit $f: $(head -n 1 "$tmp/rv.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  rv_hdr=$(od -v -A n -t x1 -N 7 "$elf" | tr -s ' \n' ' ' | awk '{$1=$1; print}')
+  if [ ! -s "$elf" ] || [ "$rv_hdr" != "7f 45 4c 46 02 01 01" ]; then
+    echo "FAIL riscv header $f: size/magic got '$rv_hdr'"
+    fail=$((fail + 1))
+    continue
+  fi
+  rv_ck_rc=0
+  rv_ck=$(build/rvtool "$elf" --check 2>&1) || rv_ck_rc=$?
+  if [ "$rv_ck_rc" -ne 0 ]; then
+    echo "FAIL riscv check $f: want exit 0, got exit $rv_ck_rc: $rv_ck"
+    fail=$((fail + 1))
+    continue
+  fi
+  riscvs=$((riscvs + 1))
   if ! build/langc $(difkit "$f") ir "$f" >"$tmp/grid.ir" 2>"$tmp/ir.err"; then
     echo "FAIL differential IR $f: $(head -n 1 "$tmp/ir.err")"
     fail=$((fail + 1))
@@ -377,25 +411,212 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
+  if ! build/rvtool "$elf" --run <"$tmp/cases.txt" >"$tmp/got-rv.txt" 2>"$tmp/rv.err"; then
+    echo "FAIL riscv run $f: $(head -n 1 "$tmp/rv.err")"
+    fail=$((fail + 1))
+    continue
+  fi
   cases=$((cases + $(rg -c '.' "$tmp/cases.txt" || echo 0)))
-  paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" "$tmp/got-esm.txt" |
-    awk -F '|' '$2 == "trap" || $3 == "trap" || $4 == "trap" || $2 == "throw" || $3 == "throw" || $4 == "throw" || $2 != $3 || $3 != $4' >"$tmp/bad.txt"
+  paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" "$tmp/got-esm.txt" "$tmp/got-rv.txt" |
+    awk -F '|' '$2 == "trap" || $3 == "trap" || $4 == "trap" || $5 == "trap" || $2 == "throw" || $3 == "throw" || $4 == "throw" || $5 == "throw" || $2 != $3 || $3 != $4 || $4 != $5' >"$tmp/bad.txt"
   bad=$(rg -c '.' "$tmp/bad.txt" || echo 0)
   mismatches=$((mismatches + bad))
   [ "$bad" -eq 0 ] || { echo "FAIL differential $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
 done
 echo "wasm: $wasms modules valid"
 echo "esm: $esms modules valid"
+echo "riscv: $riscvs modules valid"
 echo "differential: $cases cases, $mismatches mismatches"
-# T-5 (Q-S2-9 (b), Q-S2-11, Q-S7-1 (a)): a Flag argument of 2 or more is a
-# typed Refused result on both Wasm and ESM. Flag entries return a 2-element
-# BigInt array [status, value]; non-Flag entries return one BigInt.
+# T-5 (Q-S2-9 (b), Q-S2-11, Q-S7-1 (a), Q-S8-3 (a)): a Flag argument of 2 or
+# more is a typed Refused result on Wasm, ESM and RISC-V. Flag entries return
+# [status, value]; RISC-V commits the fixed 16-byte [status, value] record for
+# every entry.
 got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "Refused" ] || { echo "FAIL wasm pick 2 4 9: want Refused, got $got"; fail=$((fail + 1)); }
 got=$(node test/run-esm.mjs "$tmp/entries.mjs" pick 2 4 9 2>&1) || true
 [ "$got" = "Refused" ] || { echo "FAIL esm pick 2 4 9: want Refused, got $got"; fail=$((fail + 1)); }
+status=0
+got=$(printf 'pick 2 4 9\n' | build/rvtool "$tmp/entries.elf" --run 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "Refused" ] || { echo "FAIL riscv pick 2 4 9: want exit 0 and Refused, got exit $status: $got"; fail=$((fail + 1)); }
 got=$(node -e 'import(process.argv[1]).then((m) => { const p0 = m.pick(0n, 4n, 9n); const p2 = m.pick(2n, 4n, 9n); const d = m.dbl(5n); const ok = Array.isArray(p0) && p0.length === 2 && p0[0] === 0n && p0[1] === 9n && Array.isArray(p2) && p2.length === 2 && p2[0] === 1n && p2[1] === 0n && typeof d === "bigint" && d === 10n; process.stdout.write(ok ? "ok\n" : "bad\n"); })' "$tmp/entries.mjs" 2>&1) || true
 [ "$got" = "ok" ] || { echo "FAIL esm Flag ABI shape: want ok, got $got"; fail=$((fail + 1)); }
+# S8 U4: 2^64 word wrap parity on RISC-V, plus H1 bad-hint status 2 rows.
+status=0
+got=$(printf 'addOr 18446744073709551616 1\n' | build/rvtool "$tmp/fits.elf" --run 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "1" ] || { echo "FAIL riscv addOr 2^64 1: want exit 0 and 1, got exit $status: $got"; fail=$((fail + 1)); }
+status=0
+got=$(build/rvtool "$tmp/entries.elf" --no-hint 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "status 2" ] || { echo "FAIL riscv H1 --no-hint: want exit 0 and status 2, got exit $status: $got"; fail=$((fail + 1)); }
+status=0
+got=$(build/rvtool "$tmp/entries.elf" --raw-hint 6300000000000000 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "status 2" ] || { echo "FAIL riscv H1 --raw-hint 99: want exit 0 and status 2, got exit $status: $got"; fail=$((fail + 1)); }
+status=0
+got=$(printf 'pick 2\n' | build/rvtool "$tmp/entries.elf" --run 2>&1) || status=$?
+[ "$status" -eq 0 ] && [ "$got" = "status 2" ] || { echo "FAIL riscv H1 pick 2: want exit 0 and status 2, got exit $status: $got"; fail=$((fail + 1)); }
+
+# S8 U3 (Q-S8-4 (a)): zkcore deterministic rewrite-core spot checks under rvtool.
+zkchecks=0
+while read -r zk_want zk_call; do
+  status=0
+  zk_got=$(printf '%s\n' "$zk_call" | build/rvtool "$tmp/zkcore.elf" --run 2>&1) || status=$?
+  zkchecks=$((zkchecks + 1))
+  [ "$status" -eq 0 ] && [ "$zk_got" = "$zk_want" ] || { echo "FAIL zkcore $zk_call: want $zk_want, got exit $status: $zk_got"; fail=$((fail + 1)); }
+done <<'EOF'
+3933078508 hash2 1 2
+1976749183 hash4 3
+11 topAt 3 0 0
+40 topAt 3 1 0
+70 topAt 3 2 0
+0 topAt 1 1 0
+70 topAt 3 0 65535
+5514799598849 splice 1 43981
+0 checkSplice 1 43981
+2 checkMid 1 43981
+1 checkOff 1 43981
+0 checkSplice 4 65535
+2 checkMid 4 65535
+1 checkOff 4 65535
+EOF
+echo "riscv zkcore checks: $zkchecks checked"
+
+# S8 U2/U4: --riscv IR refusals (exit 1, no output written), deterministic ELF64
+# byte pins, 71 rvtool bad rows (test/rvcheck/expect.txt + 8 CLI/file rows),
+# and rvchecktool (28 in-process + 2 --cli rows).
+rvrefusals=0
+rv_refuse_lower() {
+  rv_rf="$1"
+  rv_rw="$2"
+  rv_ro="$tmp/rv-refuse.elf"
+  rm -f "$rv_ro"
+  status=0
+  build/langc --kit build "$rv_rf" --riscv -o "$rv_ro" 2>"$tmp/rv.err" || status=$?
+  first=$(head -n 1 "$tmp/rv.err")
+  case "$status:$first" in
+    "1:langc: $rv_rw"*)
+      [ ! -e "$rv_ro" ] || { echo "FAIL riscv refusal $rv_rf: writer created output file"; fail=$((fail + 1)); } ;;
+    *) echo "FAIL riscv refusal $rv_rf: want exit 1 and $rv_rw, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+  rvrefusals=$((rvrefusals + 1))
+}
+rv_refuse_lower test/ir/closure.lang "REFUSE_RUNTIME_CLOSURE: bad: "
+rv_refuse_lower test/ir/base-sim.lang "REFUSE_LOWER: score: the Wasm host does not lower a Real, Vec or base-signature operation"
+rv_refuse_lower test/ir/tree.lang "REFUSE_RUNTIME_TREE: tips: "
+rv_refuse_lower test/ir/spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
+rv_refuse_lower test/ir/lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
+rv_refuse_lower test/ir/hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
+rv_refuse_lower test/ir/zkloop.lang "REFUSE_LOWER: zkLoop: heap use has no static bound"
+echo "riscv refusals: $rvrefusals checked"
+
+rvmis=0
+for rvspec in \
+  "natops.elf:test/ir/natops.lang:993d809a8068676cbc96e6002dccfbee7f999e4b442b061ea333402121e724d3" \
+  "algebra.elf:examples/algebra.lang:0e3c843057b7571c6e7c26648f939170151bbeb44d0513e81b0d7d2259797781"
+do
+  rvfile=${rvspec%%:*}
+  rvrest=${rvspec#*:}
+  rvsrc=${rvrest%%:*}
+  rvwant=${rvrest#*:}
+  rvout2="$tmp/${rvfile%.elf}-2.elf"
+  rm -f "$rvout2"
+  status=0
+  build/langc $(difkit "$rvsrc") build "$rvsrc" --riscv -o "$rvout2" 2>"$tmp/rvb.err" || status=$?
+  rvgot=""
+  if [ -f "$tmp/$rvfile" ]; then
+    rvgot=$(shasum -a 256 "$tmp/$rvfile" | cut -c1-64)
+  fi
+  if [ "$status" -ne 0 ] || [ ! -f "$tmp/$rvfile" ] || [ ! -f "$rvout2" ] || ! cmp -s "$tmp/$rvfile" "$rvout2" || [ "$rvgot" != "$rvwant" ]; then
+    echo "FAIL riscv bytes $rvfile: build2=$status want $rvwant, got ${rvgot:-missing}"
+    fail=$((fail + 1))
+    rvmis=$((rvmis + 1))
+  fi
+done
+echo "riscv bytes: 2 outputs pinned, $rvmis mismatches"
+
+rvbad=0
+while read -r rv_name rv_off rv_oct rv_mode rv_want rv_arg; do
+  cp "$tmp/natops.elf" "$tmp/rv-mut.elf"
+  printf "$rv_oct" | dd of="$tmp/rv-mut.elf" bs=1 seek="$rv_off" conv=notrunc 2>/dev/null
+  status=0
+  if [ -n "$rv_arg" ]; then
+    build/rvtool "$tmp/rv-mut.elf" "--$rv_mode" "$rv_arg" >"$tmp/rvm.out" 2>"$tmp/rvm.err" || status=$?
+  else
+    build/rvtool "$tmp/rv-mut.elf" "--$rv_mode" >"$tmp/rvm.out" 2>"$tmp/rvm.err" || status=$?
+  fi
+  first=$(head -n 1 "$tmp/rvm.err")
+  case "$status:$first" in
+    "1:rvtool: $rv_want: "*) ;;
+    *) echo "FAIL riscv bad $rv_name: want exit 1 $rv_want, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+  rvbad=$((rvbad + 1))
+done <test/rvcheck/expect.txt
+
+rv_bad_check() {
+  rv_blabel="$1"
+  rv_bwant_rc="$2"
+  rv_bwant_code="$3"
+  shift 3
+  status=0
+  "$@" >"$tmp/rvm.out" 2>"$tmp/rvm.err" || status=$?
+  first=$(head -n 1 "$tmp/rvm.err")
+  case "$status:$first" in
+    "$rv_bwant_rc:rvtool: $rv_bwant_code: "*) ;;
+    *) echo "FAIL riscv bad $rv_blabel: want exit $rv_bwant_rc $rv_bwant_code, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+  rvbad=$((rvbad + 1))
+}
+
+printf 'short' >"$tmp/rv-short.elf"
+rv_bad_check short-file 1 RV_ELF build/rvtool "$tmp/rv-short.elf" --check
+rv_bad_check non-elf 1 RV_ELF build/rvtool test/rvtool.c --check
+rv_bad_check usage-no-mode 2 USAGE build/rvtool "$tmp/natops.elf"
+rv_bad_check usage-bad-hex 2 USAGE build/rvtool "$tmp/natops.elf" --raw-hint 0g
+rv_bad_check usage-odd-hex 2 USAGE build/rvtool "$tmp/natops.elf" --raw-hint 0
+rv_bad_check usage-missing-file 2 USAGE build/rvtool "$tmp/no-such-rv-file.elf" --check
+
+printf 'nosuch 1\n' >"$tmp/rv-bad-in.txt"
+status=0
+build/rvtool "$tmp/natops.elf" --run <"$tmp/rv-bad-in.txt" >"$tmp/rvm.out" 2>"$tmp/rvm.err" || status=$?
+first=$(head -n 1 "$tmp/rvm.err")
+case "$status:$first" in
+  "2:rvtool: USAGE: "*) ;;
+  *) echo "FAIL riscv bad usage-unknown-entry: want exit 2 USAGE, got $status: $first"; fail=$((fail + 1)) ;;
+esac
+rvbad=$((rvbad + 1))
+
+printf 'addOr abc\n' >"$tmp/rv-bad-in.txt"
+status=0
+build/rvtool "$tmp/natops.elf" --run <"$tmp/rv-bad-in.txt" >"$tmp/rvm.out" 2>"$tmp/rvm.err" || status=$?
+first=$(head -n 1 "$tmp/rvm.err")
+case "$status:$first" in
+  "2:rvtool: USAGE: "*) ;;
+  *) echo "FAIL riscv bad usage-bad-arg: want exit 2 USAGE, got $status: $first"; fail=$((fail + 1)) ;;
+esac
+rvbad=$((rvbad + 1))
+
+if [ "$rvbad" -ne 71 ]; then
+  echo "FAIL riscv bad rows: expected 71, got $rvbad"
+  fail=$((fail + 1))
+fi
+echo "riscv bad rows: $rvbad checked"
+
+status=0
+got=$(build/rvchecktool 2>&1) || status=$?
+rvokrows=$(printf '%s\n' "$got" | rg -c '^ok ' || echo 0)
+last=$(printf '%s\n' "$got" | tail -n 1)
+if [ "$status" -ne 0 ] || [ "$rvokrows" -ne 28 ] || [ "$last" != "riscv check rows: 28 checked" ]; then
+  echo "FAIL rvchecktool: exit $status, ok=$rvokrows ($last)"
+  fail=$((fail + 1))
+fi
+echo "riscv check rows: $rvokrows checked"
+
+status=0
+got=$(GRAFT_RV_TEST_DIR="$tmp" build/rvchecktool --cli 2>&1) || status=$?
+rvclirows=$(printf '%s\n' "$got" | rg -c '^ok ' || echo 0)
+if [ "$status" -ne 0 ] || [ "$rvclirows" -ne 2 ]; then
+  echo "FAIL rvchecktool --cli: exit $status, ok=$rvclirows ($got)"
+  fail=$((fail + 1))
+fi
+echo "riscv cli rows: $rvclirows checked"
 
 status=0
 build/langc 2>/dev/null || status=$?
@@ -1081,12 +1302,12 @@ if [ "$r_m" -ne 1 ] || ! printf '%s\n' "$out_m" | rg -q '"constraint":"malformed
   fail=$((fail + 1))
 fi
 
-# S7 row 29: R1 static scan of target back ends (src/wasm.c, src/esm.c).
+# S7/S8 row 29: R1 static scan of target back ends (src/wasm.c, src/esm.c, src/riscv.c).
 storechecks=$((storechecks + 1))
 scan_tgt=0
-rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/wasm.c src/esm.c >/dev/null 2>"$tmp/scan-tgt.err" || scan_tgt=$?
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/wasm.c src/esm.c src/riscv.c >/dev/null 2>"$tmp/scan-tgt.err" || scan_tgt=$?
 if [ "$scan_tgt" -ne 1 ]; then
-  echo "FAIL store S7 target static scan: rc=$scan_tgt $(head -n 1 "$tmp/scan-tgt.err")"
+  echo "FAIL store S8 target static scan: rc=$scan_tgt $(head -n 1 "$tmp/scan-tgt.err")"
   fail=$((fail + 1))
 fi
 

@@ -16,9 +16,11 @@ codebase database `graft.db`, SHA-256 content hashing, atomic `add`/`rename`/
 `rewriteMeaning`, host models CodeRankEmbed Q8_0 and FastApply-1.5B Q8_0 over
 fault-injected plain-HTTP Ollama shims with pinned templates in `models/`, and
 the L1 to L5 cubical laws regression suite in `examples/laws-s6.lang`), and M2
-started with slice S7 (T1 run targets `--wasm` no-trap, `--esm` no-`throw` JS
-ES module with 3-way differential gate, and `--txn` / `apply-txn` deterministic
-`graft-lang/txn/v1` JSON transactions).
+in progress with slice S7 (T1 run targets `--wasm` no-trap, `--esm` no-`throw`
+JS ES module and `--txn` / `apply-txn` deterministic `graft-lang/txn/v1` JSON
+transactions) and slice S8 (T2 proof form `--riscv` static RV64IM ELF64 for SP1
+v6.3.1 with `build/rvtool`, `examples/zkcore.lang` and a 4-way differential
+gate).
 `docs/PLAN.md` holds the rulings, the readings, the slices and the open
 questions.
 
@@ -38,7 +40,7 @@ questions.
 - `docs/PLAN.md`: the rulings, the readings, the slices and the open
   questions.
 - `AGENTS.md`: how an agent uses the language (draft).
-- `SPEC.md`: the specification (draft at slice S7).
+- `SPEC.md`: the specification (draft at slice S8).
 - `models/`: pinned prompt templates for CodeRankEmbed Q8_0 and FastApply-1.5B
   Q8_0 (SHA-256 hashes in `PIN`).
 - `formers/FORMERS.md`: the type formers. `formers/tcc-wasm.md` gives their

@@ -1,14 +1,38 @@
 # graft-lang status
 
-This build completes slice S7 and starts milestone M2 (T1 run targets `--wasm`
-no-trap, `--esm` no-`throw` and `--txn` / `apply-txn` JSON transaction with a
-three-way differential gate) on top of milestone M0 (seed `4dba639`, S1
-`6613505`, S2 `fb52e86`) and milestone M1 (S3 `eabca38`, S4 `93678b2`, S5
-`9b76190`, S6 `012fd9c`). Slice S8 comes next (`--riscv` static RV64IM ELF64
-for SP1 v6.3.1 with its six pinned syscalls, instruction allowlist and emulator
-differential check).
+This build completes slice S8 of milestone M2 (T2 proof form `--riscv` static
+RV64IM ELF64 for SP1 v6.3.1 with six pinned syscalls, `GRAFT` `PT_NOTE`,
+in-guest SHA-256 commitment epilogue, `build/rvtool` / `build/rvchecktool` and
+a four-way differential gate) on top of milestone M0 (seed `4dba639`, S1
+`6613505`, S2 `fb52e86`), milestone M1 (S3 `eabca38`, S4 `93678b2`, S5
+`9b76190`, S6 `012fd9c`) and M2 S7 (`479819a`). Slice S9 comes next (`--evm`
+chain-agnostic EVM bytecode anchoring codebase root hashes and name repoints).
 
 ## Implemented
+
+- T2 proof form `--riscv` (`Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4` all (a), R1):
+  `src/riscv.{c,h}` emits deterministic static RV64IM ELF64 images for SP1
+  v6.3.1 with its six pinned syscalls (`0x00` HALT, `0x02` WRITE fd 13, `0x10`
+  COMMIT, `0x1A` COMMIT_DEFERRED_PROOFS, `0xF0` HINT_LEN, `0xF1` HINT_READ),
+  strict RV64IM instruction allowlist, `GRAFT` `PT_NOTE` entry table (`namesz`
+  6, type 1), fixed 16-byte `[status u64, value u64]` public-value record
+  (0 ok, 1 `Refused` for `Flag` >= 2, 2 bad hint) with in-guest SHA-256
+  commitment epilogue, total division/remainder matching Wasm and ESM (`DIV` by
+  0 returns the dividend, `MOD` by 0 returns 0), and static per-entry heap
+  bounds; `src/main.c` wires `langc [--kit] build PROG --riscv -o OUT` via a
+  sibling temporary file (`.graft-riscv.XXXXXX`) and rename so a refused build
+  keeps any existing `OUT`, refusing `--riscv` with `--wasm`, `--esm`,
+  `--runtime` or `--txn` with typed `USAGE` faults (exit 2); `test/rvtool.c`,
+  `test/rvchecktool.c` and `test/rvcheck/expect.txt` verify ELF64 headers,
+  RV64IM opcodes, syscalls, memory bounds, fuel cap and SHA-256 commitments
+  across 71 bad rows, 28 in-process + 2 `--cli` rows and 2 byte pins
+  (`natops.elf`, `algebra.elf`); `examples/zkcore.lang` (listed in
+  `examples/kit.txt`) exercises Nat-word hashing, signed-offset `top_k` with
+  tie-break and off-`phi` / on-`phi` fill boundary checks across 1510 grid
+  cases, paired with refusal fixture `test/ir/zkloop.lang`; zero
+  `abort`/`exit`/`_Exit`/`assert`/`float`/`double` in `src/riscv.c`;
+  `CHECKER_FILES` untouched; gated across 37 Wasm + 37 ESM + 37 RISC-V modules
+  and 3842 four-way differential cases (0 mismatches, 0 traps, 0 throws).
 
 - T1 run targets `--wasm`, `--esm` and `--txn` / `apply-txn` (`Q-S7-1` to
   `Q-S7-4` all (a), R1 / E-1, R1 / E-2, M4, M6): `src/main.c` adds explicit
@@ -146,12 +170,12 @@ differential check).
   with static bound (`Q-S1-5 (a)`), exercised in `examples/codebase.lang`,
   `examples/laws.lang`, `test/check/codebase-path-end.lang`,
   `test/check/hits-bound.lang` and `test/ir/spine.lang`.
-- S1 to S7 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
+- S1 to S8 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
   `Q-S3-2`, `Q-S4-1`, `Q-S4-2`, `Q-S5-1`, `Q-S6-1` to `Q-S6-4` (with
-  defaults D1 to D3) and `Q-S7-1` to `Q-S7-4` recorded in `docs/PLAN.md` and
-  `SPEC.md`; Hugging Face model card licenses checked via WebFetch
-  (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and exact prompt
-  templates pinned in `models/`.
+  defaults D1 to D3), `Q-S7-1` to `Q-S7-4` and `Q-S8-1` to `Q-S8-4` recorded in
+  `docs/PLAN.md` and `SPEC.md`; Hugging Face model card licenses checked via
+  WebFetch (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and
+  exact prompt templates pinned in `models/`.
 - SQLite amalgamation `3.54.1` vendored in `vendor/sqlite/`, built with
   TinyCC and `-DSQLITE_DISABLE_INTRINSIC`, linked into `build/langc`,
   `build/storetool` and `build/modeltool`, and gated by `probe/sqlite-probe.c`
@@ -159,26 +183,19 @@ differential check).
 - Host capability probe (`probe/CAPABILITY.md`) run under `probe/guard.py`
   (`4096 MB`, `120 s`).
 - Gate (`make check`): TinyCC build, Clang `-Wall -Wextra -Wswitch-enum
-  -Werror` check across 9 targets, 33 examples, 16 parse refusals, 147
-  check refusals, 8 kit-only refusals, 130 evals, 33 IR lowerings, 6 IR
+  -Werror` check across 11 targets, 34 examples, 16 parse refusals, 147
+  check refusals, 8 kit-only refusals, 130 evals, 34 IR lowerings, 7 IR
   refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
-  rows, 13 ESM bad rows, 12 spine evals, 36 validated and `notraptool`-clean
-  Wasm modules (with explicit `--wasm` byte-identical to `-o`), 36
-  `esmtool`-clean and no-`throw` ESM modules, 2332 three-way differential
-  cases (`eval` == Wasm == ESM) with 0 mismatches, 0 traps and 0 throws,
-  SQLite probe, 29 store checks (15 S3 checks, S4 guest/kit `export` -> `add`
-  round-trip and `checker_hash` match, S5 `src/model/` R1 static scan, S5
-  pinned template hash check, `build/modeltool` 143 fault-injection, atomic
-  rewrite and `--txn`/`apply-txn` checks, S5 CLI `eval --db` / `add
-  --embed-url`, S6 `equiv` round-trip, S6 CLI `rewrite` commit + `law` checks
-  + post-rewrite `export` -> `add`, S6 `rewrite` refusals + `block-txlog`
-  rollback, S6 L4 sequential vs composed `rewrite` `txlog` chain, S6 `src/db/`
-  R1 static scan covering `src/db/txn.c`, S7 `--txn` dry-run emit +
-  `apply-txn` commit matching direct `rewrite`, S7 replay stale-codebase and
-  0-repoint refusals, S7 `apply-txn` rollbacks across malformed, truncated,
-  schema, checker hash, empty repoints, claim mismatch and law violation, and
-  S7 target backend R1 scan over `src/wasm.c` and `src/esm.c`), dash scan,
-  review regressions, `build/fronttool` and `build/pathtool`.
+  rows, 13 ESM bad rows, 12 spine evals, 37 validated and `notraptool`-clean
+  Wasm modules (with explicit `--wasm` byte-identical to `-o`), 37
+  `esmtool`-clean and no-`throw` ESM modules, 37 `rvtool --check` valid RISC-V
+  ELF64 modules, 3842 four-way differential cases (`eval` == Wasm == ESM ==
+  RISC-V) with 0 mismatches, 0 traps and 0 throws, 14 `zkcore` spot checks, 7
+  `--riscv` IR refusal checks, 2 ELF64 byte pins, 71 RISC-V bad rows, 28 + 2
+  `rvchecktool` rows, SQLite probe, 29 store checks (including 143
+  `build/modeltool` checks and target backend R1 scan over `src/wasm.c`,
+  `src/esm.c` and `src/riscv.c`), dash scan, review regressions,
+  `build/fronttool` and `build/pathtool`.
 
 S4 review also covers zero-limit rewrites, preservation of unselected
 entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
@@ -187,8 +204,7 @@ re-import, including normalized proof types.
 
 ## Remaining work (M2 to M3)
 
-1. M2 remaining (S8 to S9): proof forms `--riscv` (SP1 v6.3.1 RV64IM ELF64)
-   and `--evm` (anchor bytecode).
+1. M2 remaining (S9): proof form `--evm` (chain-agnostic EVM anchor bytecode).
 2. M3 (S10 to S13): agent CLI (`fmt`, `check --json`, `mcp`), docs and
    token comparison, discovery and x402 manifests, and final audit.
 
@@ -198,10 +214,14 @@ re-import, including normalized proof types.
   no closures in the first-order IR), `REFUSE_RUNTIME_TREE` (F6, no
   run-time fold over two-branch trees such as `Tree`), `REFUSE_LOWER` when
   run-time heap use has no static bound (`test/ir/spine.lang`,
-  `test/ir/lazy.lang`) or when lowering S4 `Real`/`Vec` base-signature ops
-  before S7 (`test/ir/base-sim.lang`), single-file source input with no
-  `import` or `check --json` (until S10), 1 MiB source file cap and 1 GiB
-  arena cap.
+  `test/ir/lazy.lang`, `test/ir/zkloop.lang`) or when lowering S4
+  `Real`/`Vec` base-signature ops (`test/ir/base-sim.lang`), single-file
+  source input with no `import` or `check --json` (until S10), 1 MiB source
+  file cap and 1 GiB arena cap.
+- Real SHA-256 and 768-vector zkVM guest lowering is deferred past S8
+  (`Q-S8-4 (a)`): the first-order IR has no bitwise/shift operations or
+  run-time indexed arrays yet, so S8 validates the Nat-word rewrite core in
+  `examples/zkcore.lang`.
 - Local Ollama CodeRankEmbed context is 2048 tokens (card 8192); embed inputs
   are capped at 2046 bytes on a UTF-8 boundary (`Q-S5-1 (a)`). Live Ollama
   smoke tests are optional and manual; `make check` runs deterministic
@@ -242,14 +262,20 @@ vectors only through optional read-only `Machine.embed_lookup` (NULL in
 `check`), so checking and `checker_hash` never depend on the database or
 network.
 
-The WebAssembly and ES module back ends (`src/wasm.c`, `src/wasmop.h`,
-`src/target.h`, `src/esm.{c,h}`, `test/notraptool.c`, `test/notrap/bad/`,
-`test/esmtool.c`, `test/esm/bad/`, `test/run-wasm.mjs`, `test/run-esm.mjs`,
-`test/grid.awk`) lower first-order IR directly to trap-free WebAssembly 1.0
-bytes and throw-free 64-bit `BigInt` ES modules with matching multi-value
-`Flag` ABI, fixed bounded memory/heap and guarded division/remainder.
-`test/gate.sh` checks every built Wasm module with `wasm-validate`,
-`build/notraptool` and `wasm-objdump -x`, checks every built ES module with
-`build/esmtool` and an `rg` no-`throw` scan, verifies all 10 notrap bad rows
-and 13 ESM bad rows, and runs the 2332-case three-way differential grid
-comparing `langc eval`, Wasm and ESM with zero traps, throws or mismatches.
+The WebAssembly, ES module and RISC-V zkVM back ends (`src/wasm.c`,
+`src/wasmop.h`, `src/target.h`, `src/esm.{c,h}`, `src/riscv.{c,h}`,
+`test/notraptool.c`, `test/notrap/bad/`, `test/esmtool.c`, `test/esm/bad/`,
+`test/rvtool.c`, `test/rvchecktool.c`, `test/rvcheck/expect.txt`,
+`test/run-wasm.mjs`, `test/run-esm.mjs`, `test/grid.awk`,
+`examples/zkcore.lang`, `test/ir/zkloop.lang`) lower first-order IR directly to
+trap-free WebAssembly 1.0 bytes, throw-free 64-bit `BigInt` ES modules and
+deterministic SP1 v6.3.1 RV64IM ELF64 images with matching `Flag` Refused
+semantics, fixed bounded memory/heap and guarded division/remainder (`DIV` by 0
+returns the dividend, `MOD` by 0 returns 0). `test/gate.sh` checks every built
+Wasm module with `wasm-validate`, `build/notraptool` and `wasm-objdump -x`,
+checks every built ES module with `build/esmtool` and an `rg` no-`throw` scan,
+checks every built RISC-V ELF64 image with magic and `build/rvtool --check`
+allowlist verification, verifies all 10 notrap bad rows, 13 ESM bad rows, 71
+RISC-V bad rows, 28 + 2 `rvchecktool` rows and 2 ELF64 byte pins, and runs the
+3842-case four-way differential grid comparing `langc eval`, Wasm, ESM and
+RISC-V with zero traps, throws or mismatches.

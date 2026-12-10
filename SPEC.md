@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S7 (milestones M0 and M1 complete; M2 started with S7 T1 run targets).
+Status: draft at slice S8 (milestones M0 and M1 complete; M2 S7 T1 run targets and S8 T2 `--riscv` proof form complete).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -193,7 +193,8 @@ only `Nat` inputs return one `i64`.
 
 Per `design/DESIGN.md` section 5 and reading M6 (`docs/PLAN.md` section 8),
 slices S7 to S9 implement five targets (T1 targets `--wasm`, `--esm` and
-`--txn` implemented in S7 under `Q-S7-1` to `Q-S7-4` all (a)):
+`--txn` implemented in S7 under `Q-S7-1` to `Q-S7-4` all (a); T2 proof form
+`--riscv` implemented in S8 under `Q-S8-1` to `Q-S8-4` all (a)):
 
 - T1 `--wasm`: `langc [--kit] build PROG [--wasm] -o OUT [--runtime]`
   (default when target flag omitted); WebAssembly 1.0 plus multi-value, with
@@ -220,16 +221,28 @@ slices S7 to S9 implement five targets (T1 targets `--wasm`, `--esm` and
   `COMMIT`, or rolls back with a typed fault (`"txn"`, `"db"`, `"law"`,
   `"type constraint"` or `"definition"`). `build --txn` is refused with a
   typed `USAGE` fault.
-- T2 `--riscv`: static RV64IM ELF64 for SP1 v6.3.1 with its six pinned
-  syscalls (`Q-S1-7 (a)`), running deterministic hashing, `top_k` over stored
-  vectors and the fill boundary check with model outputs as witnesses (S8).
+- T2 `--riscv`: `langc [--kit] build PROG --riscv -o OUT` (`src/riscv.{c,h}`,
+  `Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4` all (a)); deterministic static RV64IM
+  ELF64 image for SP1 v6.3.1 written via sibling temp file and rename so a
+  refused build keeps any existing `OUT`; strict RV64IM opcode allowlist and
+  six pinned SP1 syscalls (`0x00` HALT, `0x02` WRITE fd 13, `0x10` COMMIT,
+  `0x1A` COMMIT_DEFERRED_PROOFS, `0xF0` HINT_LEN, `0xF1` HINT_READ); `GRAFT`
+  `PT_NOTE` entry table (`namesz` 6, type 1); fixed 16-byte `[status u64,
+  value u64]` public-value record (0 ok, 1 `Refused` for `Flag` >= 2, 2 bad
+  hint) with in-guest SHA-256 commitment epilogue; total division/remainder
+  matching Wasm and ESM (`DIV` by 0 returns the dividend, `MOD` by 0 returns 0)
+  and static per-entry heap bounds; Nat-word rewrite-core coverage in
+  `examples/zkcore.lang` (`hash2`, `hash4`, `topAt`, `splice`, `checkSplice`,
+  `checkMid`, `checkOff`) plus refusal `test/ir/zkloop.lang`; gated by
+  `build/rvtool`, `build/rvchecktool`, 71 bad rows (`test/rvcheck/expect.txt`
+  plus 8 CLI/file rows), 2 ELF byte pins and the 4-way differential grid.
 - T2 `--evm`: chain-agnostic EVM anchor bytecode (`Q-S1-8 (a)`) with
   fixed-size storage slots anchoring codebase root hashes and name repoints
   and total ABI error return data (S9).
 
 | Type | Encoding |
 |---|---|
-| `Nat` | Unsigned 64-bit integer (`i64` on Wasm, `BigInt` in ESM); S2 removes overflow trap under `Q-S2-1` (O12) |
+| `Nat` | Unsigned 64-bit integer (`i64` on Wasm, `BigInt` in ESM, `u64` register/word on RV64IM); S2 removes overflow trap under `Q-S2-1` (O12) |
 | `Flag` | 1-bit tag word (`0` = `flagNo`, `1` = `flagYes`); S2 replaces Wasm `flag_guard` trap with total decode (T-5) |
 | `Prod`, `Sum`, `Option`, `List`, domain families | Linear-memory heap block with tag word 0 and field words (S2 drops the trap-flag lane, T-2, and proves static heap bounds, T-4) |
 | `Vec` | 1536-byte fixed blob of 768 signed 16-bit fixed-point integers (`vectors.vec` in `graft.db`; M3) |
@@ -393,35 +406,42 @@ The facts from `probe/CAPABILITY.md` that set the design:
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
 `build/fronttool`, `build/pathtool`, `build/notraptool`, `build/esmtool`,
-`build/storetool`, `build/modeltool` and `build/checkerhashtool`): TinyCC
-`-Wall -Werror` and Clang `-Wall -Wextra -Wswitch-enum -Werror` clean across
-all 9 targets; 33 examples check (including guest `examples/base-signature.lang`,
-guest `examples/laws-s6.lang` and kit `examples/sim-bounds.lang`), 16 parse
+`build/rvtool`, `build/rvchecktool`, `build/storetool`, `build/modeltool` and
+`build/checkerhashtool`): TinyCC `-Wall -Werror` and Clang `-Wall -Wextra
+-Wswitch-enum -Werror` clean across all 11 targets; 34 examples check
+(including guest `examples/base-signature.lang`, guest `examples/laws-s6.lang`,
+kit `examples/sim-bounds.lang` and kit `examples/zkcore.lang`), 16 parse
 refusals, 147 check refusals (including S6 unproved L5 equivalence rows
 `s6-unproved-equiv.lang` and `s6-axiom-equiv.lang`), 8 kit-only refusals, 130
-evals, 33 IR lowerings, 6 IR refusals (including `test/ir/base-sim.lang`), 2
-golden IR lowerings, 3 notrap module checks, 10 notrap bad rows, 13 ESM bad
-rows, 12 spine evals, 36 Wasm modules pass `wasm-validate`, `build/notraptool`
-and `wasm-objdump -x` (with explicit `--wasm` byte-identical to `-o`), 36 ESM
-modules pass `build/esmtool` and `rg` no-`throw` scans (with Flag ABI shape
-verified), 2332 three-way differential cases compare `langc eval`, Wasm and
-ESM with 0 mismatches, 0 traps and 0 throws, the SQLite probe passes, 29 store
-checks pass (15 S3 store checks including host top-`k` tie-break order, S4
-guest/kit `export` -> `add` round-trip, S5 `src/model/` R1 static scan, S5
-pinned template hashes, `build/modeltool` with 143 deterministic fault-injection,
-atomic rewrite and `--txn`/`apply-txn` checks, S5 CLI `eval --db` / `add
---embed-url`, S6 `equiv` kind classification and `export` -> `add` round-trip,
-S6 CLI `rewrite` commit + `law` checks + post-rewrite `export` -> `add` hash
-stability, S6 `rewrite` refusals and rollbacks including law violation and
-`block-txlog`, S6 L4 sequential vs composed `rewrite` `txlog` chain, S6
-`src/db/` R1 static scan covering `src/db/txn.c`, S7 `--txn` dry-run emit +
-`apply-txn` commit matching direct `rewrite`, S7 replay stale-codebase and
-0-repoint refusals, S7 `apply-txn` rollbacks across malformed, truncated,
-schema, checker hash, empty repoints, claim mismatch and law violation, and S7
-target backend R1 static scan over `src/wasm.c` and `src/esm.c`), a dash scan
-forbids U+2013 and U+2014 outside `design/DESIGN.md`, and review, domain and
-path regressions pass. There is no axiom report because kit rule R2
-(`REFUSE_AXIOM`) refuses every axiom in a program.
+evals, 34 IR lowerings, 7 IR refusals (including `test/ir/base-sim.lang` and
+`test/ir/zkloop.lang`), 2 golden IR lowerings, 3 notrap module checks, 10
+notrap bad rows, 13 ESM bad rows, 12 spine evals, 37 Wasm modules pass
+`wasm-validate`, `build/notraptool` and `wasm-objdump -x` (with explicit
+`--wasm` byte-identical to `-o`), 37 ESM modules pass `build/esmtool` and `rg`
+no-`throw` scans (with Flag ABI shape verified), 37 RISC-V ELF64 modules pass
+ELF magic and `build/rvtool --check` allowlist verification, 3842 four-way
+differential cases compare `langc eval`, Wasm, ESM and RISC-V with 0
+mismatches, 0 traps and 0 throws, 14 `zkcore` rewrite-core checks, 7 `--riscv`
+IR refusal checks (no output created), 2 deterministic ELF64 byte pins
+(`natops.elf`, `algebra.elf`), 71 RISC-V bad rows (`test/rvcheck/expect.txt`
+plus 8 CLI/file rows), 28 in-process + 2 `--cli` `build/rvchecktool` rows, the
+SQLite probe passes, 29 store checks pass (15 S3 store checks including host
+top-`k` tie-break order, S4 guest/kit `export` -> `add` round-trip, S5
+`src/model/` R1 static scan, S5 pinned template hashes, `build/modeltool` with
+143 deterministic fault-injection, atomic rewrite and `--txn`/`apply-txn`
+checks, S5 CLI `eval --db` / `add --embed-url`, S6 `equiv` kind classification
+and `export` -> `add` round-trip, S6 CLI `rewrite` commit + `law` checks +
+post-rewrite `export` -> `add` hash stability, S6 `rewrite` refusals and
+rollbacks including law violation and `block-txlog`, S6 L4 sequential vs
+composed `rewrite` `txlog` chain, S6 `src/db/` R1 static scan covering
+`src/db/txn.c`, S7 `--txn` dry-run emit + `apply-txn` commit matching direct
+`rewrite`, S7 replay stale-codebase and 0-repoint refusals, S7 `apply-txn`
+rollbacks across malformed, truncated, schema, checker hash, empty repoints,
+claim mismatch and law violation, and S7/S8 target backend R1 static scan over
+`src/wasm.c`, `src/esm.c` and `src/riscv.c`), a dash scan forbids U+2013 and
+U+2014 outside `design/DESIGN.md`, and review, domain and path regressions
+pass. There is no axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses
+every axiom in a program.
 
 ## 9. Open items
 
@@ -538,6 +558,12 @@ O20 records the host CLI gap found by the probe.
   (`graft-lang/txn/v1` schema, full model-free re-derive, `"txn"` faults).
   RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 8 and 11).
   Implemented in S7.
+- O24 (`Q-S8-1` to `Q-S8-4`). S8 T2 proof form `--riscv` (`langc build PROG
+  --riscv -o OUT`, temp+rename, `GRAFT` `PT_NOTE`, DIV/0 = dividend and MOD/0
+  = 0 with Wasm static heap policy, fixed 16-byte `[status, value]` SP1
+  v6.3.1 SHA-256 public-value commit epilogue, `examples/zkcore.lang` Nat-word
+  rewrite core and `test/ir/zkloop.lang` refusal). RULED 2026-12-10 (USER):
+  all (a) (`docs/PLAN.md` sections 1, 8 and 11). Implemented in S8.
 
 ## 10. Milestones
 
@@ -548,16 +574,16 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M2 S7 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
-`fb52e86`) and M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) are
-complete. S7 starts milestone M2 under rulings `Q-S7-1` to `Q-S7-4` (all (a)):
-explicit `--wasm` target flag on `langc build`, `--esm` standalone BigInt ES
-module backend (`src/esm.{c,h}`, `test/esmtool.c`, `test/run-esm.mjs`, 13 bad
-rows in `test/esm/bad/`, 36 valid modules with 0 `throw` tokens and 2332
-3-way differential cases with 0 mismatches), and `--txn` / `apply-txn`
-deterministic `graft-lang/txn/v1` JSON transactions (`src/db/txn.{c,h}`,
-dry-run `store_rewrite` seam, total integer-only JSON reader, model-free full
-re-derive and claim verification, 29 store checks including 143
-`build/modeltool` checks and R1 scans across `src/db/`, `src/model/`,
-`src/wasm.c` and `src/esm.c`). S8 (`--riscv` static RV64IM ELF64 for SP1
-v6.3.1) is next.
+Status (M2 S8 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+`fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) and M2
+S7 (`479819a`) are complete. S8 adds the SP1 v6.3.1 RV64IM ELF64 proof form
+`--riscv` under rulings `Q-S8-1` to `Q-S8-4` (all (a)): `src/riscv.{c,h}`
+emitting deterministic ELF64 images with `GRAFT` `PT_NOTE`, six pinned SP1
+syscalls, 16-byte `[status, value]` SHA-256 commitment epilogue, total DIV/0 =
+x and MOD/0 = 0, and static heap bounds; `test/rvtool.c`, `test/rvchecktool.c`
+and `test/rvcheck/expect.txt` (71 bad rows, 28 in-process + 2 `--cli` rows, 2
+ELF byte pins); `examples/zkcore.lang` (Nat-word rewrite core) and
+`test/ir/zkloop.lang` refusal; 37 valid modules across Wasm, ESM and RISC-V
+with 3842 4-way differential cases (0 mismatches, 0 traps, 0 throws); and R1
+static scans across `src/db/`, `src/model/`, `src/wasm.c`, `src/esm.c` and
+`src/riscv.c`. S9 (`--evm` chain-agnostic EVM anchor bytecode) is next.

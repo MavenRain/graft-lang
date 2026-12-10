@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "checker_hash.h"
 #include "db/db.h"
@@ -25,6 +26,7 @@
 #include "model/embed.h"
 #include "model/model.h"
 #include "model/rewrite.h"
+#include "riscv.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -44,11 +46,12 @@ typedef enum {
   CMD_APPLY_TXN,
 } Command;
 
-/* S7 run targets (Q-S7-1 (a)). BUILD_WASM is 0, so the memset default keeps
-   the seed form `build PROG -o OUT`. */
+/* S7/S8 build targets (Q-S7-1 (a), Q-S8-1 (a)). BUILD_WASM is 0, so the memset
+   default keeps the seed form `build PROG -o OUT`. */
 typedef enum {
   BUILD_WASM = 0,
   BUILD_ESM,
+  BUILD_RISCV,
 } BuildTarget;
 
 typedef struct {
@@ -110,7 +113,7 @@ static int usage(FILE *err) {
         "       langc [--kit] eval [--db DB [--embed-model ID] [--embed-template PATH]] PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
-        "       langc [--kit] build PROG [--wasm | --esm] -o OUT [--runtime]\n"
+        "       langc [--kit] build PROG [--wasm | --esm | --riscv] -o OUT [--runtime]\n"
         "       langc [--kit] add DB FILE [--embed-url URL] [--embed-model ID] [--embed-template PATH]\n"
         "       langc [--kit] rename DB NS OLD NEW\n"
         "       langc [--kit] export DB DIR\n"
@@ -135,26 +138,31 @@ static int find_command(const char *word, Command *out) {
 static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) {
   int has_wasm = 0;
   int has_esm = 0;
+  int has_riscv = 0;
   for (int i = 3; i < argc; i++) {
     int is_out = strcmp(argv[i], "-o") == 0 && i + 1 < argc;
     int is_runtime = strcmp(argv[i], "--runtime") == 0;
     int is_wasm = strcmp(argv[i], "--wasm") == 0;
     int is_esm = strcmp(argv[i], "--esm") == 0;
+    int is_riscv = strcmp(argv[i], "--riscv") == 0;
     if (strcmp(argv[i], "--txn") == 0) {
       return diag_fail(diag, "USAGE", NULL, "--txn is only valid on rewrite, not build");
     }
-    if (!is_out && !is_runtime && !is_wasm && !is_esm) {
+    if (!is_out && !is_runtime && !is_wasm && !is_esm && !is_riscv) {
       return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
     }
     opt->out_path = is_out ? argv[i + 1] : opt->out_path;
     opt->runtime |= is_runtime;
     has_wasm |= is_wasm;
     has_esm |= is_esm;
+    has_riscv |= is_riscv;
     i += is_out;
   }
   if (has_wasm && has_esm) return diag_fail(diag, "USAGE", NULL, "cannot combine --wasm and --esm");
-  if (has_esm && opt->runtime) return diag_fail(diag, "USAGE", NULL, "--runtime is only valid with --wasm");
-  opt->target = has_esm ? BUILD_ESM : BUILD_WASM;
+  if (has_wasm && has_riscv) return diag_fail(diag, "USAGE", NULL, "cannot combine --wasm and --riscv");
+  if (has_esm && has_riscv) return diag_fail(diag, "USAGE", NULL, "cannot combine --esm and --riscv");
+  if ((has_esm || has_riscv) && opt->runtime) return diag_fail(diag, "USAGE", NULL, "--runtime is only valid with --wasm");
+  opt->target = has_riscv ? BUILD_RISCV : (has_esm ? BUILD_ESM : BUILD_WASM);
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
@@ -761,6 +769,43 @@ static int eval_with_store(const Options *opt, Machine *machine, Diag *diag) {
   }
 }
 
+/* Writes an RV64IM ELF64 image to a sibling temp file and renames on success,
+   so a refused build keeps any existing file at PATH (Q-S8-1 (a)). */
+static int build_riscv(const IrProgram *prog, const char *path, Diag *diag) {
+  static const char suffix[] = ".graft-riscv.XXXXXX";
+  const char *slash = strrchr(path, '/');
+  size_t dir_len = slash == NULL ? 0u : (size_t)(slash - path) + 1u;
+  char *temp = malloc(dir_len + sizeof suffix);
+  FILE *out;
+  int fd;
+  int ok;
+
+  if (temp == NULL) return diag_fail(diag, "OOM", NULL, "out of memory") + 1;
+  memcpy(temp, path, dir_len);
+  memcpy(temp + dir_len, suffix, sizeof suffix);
+  fd = mkstemp(temp);
+  if (fd < 0) {
+    free(temp);
+    return diag_fail(diag, "IO", NULL, "cannot write '%s'", path) + 1;
+  }
+  out = fdopen(fd, "wb");
+  if (out == NULL) {
+    close(fd);
+    ok = diag_fail(diag, "IO", NULL, "cannot write '%s'", path);
+  } else {
+    ok = riscv_write(prog, out, stderr);
+    if (fclose(out) != 0 && ok) {
+      ok = diag_fail(diag, "IO", NULL, "cannot close '%s'", path);
+    }
+  }
+  if (ok && rename(temp, path) != 0) {
+    ok = diag_fail(diag, "IO", NULL, "cannot replace '%s'", path);
+  }
+  if (!ok) unlink(temp);
+  free(temp);
+  return ok ? 0 : 1;
+}
+
 /* Lowers the entries, then runs the ir, abi or build command. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
@@ -787,17 +832,21 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_APPLY_TXN:
       break;
   }
-  out = fopen(opt->out_path, "wb");
-  if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
   switch (opt->target) {
     case BUILD_WASM:
+      out = fopen(opt->out_path, "wb");
+      if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
       ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
-      break;
+      return fclose(out) == 0 && ok ? 0 : 1;
     case BUILD_ESM:
+      out = fopen(opt->out_path, "wb");
+      if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
       ok = esm_write(&prog, out, stderr);
-      break;
+      return fclose(out) == 0 && ok ? 0 : 1;
+    case BUILD_RISCV:
+      return build_riscv(&prog, opt->out_path, diag);
   }
-  return fclose(out) == 0 && ok ? 0 : 1;
+  return 1;
 }
 
 static int run(const Options *opt, Arena *arena, Diag *diag) {

@@ -19,3 +19,4 @@ elim.lang
 fits.lang
 codebase.lang
 sim-bounds.lang
+zkcore.lang

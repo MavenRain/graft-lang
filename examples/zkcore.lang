@@ -1,0 +1,124 @@
+-- S8 U3 (Q-S8-4 (a)): deterministic rewrite-core zkVM guest over Nat words.
+-- Exercises prime-modulus hash folding, signed-offset top-k score ranking
+-- with deterministic hash tie-break, and off-phi / on-phi fill boundary
+-- checks. Helpers take a Unit argument so only the seven entries export.
+def zkAdd : Unit -> (a b : Nat) -> Nat :=
+  fun (_ : Unit) (a b : Nat) =>
+    option 0 (fun (w : AddFits a b) => natAdd a b w) (addFits a b)
+
+def zkMul : Unit -> (a b : Nat) -> Nat :=
+  fun (_ : Unit) (a b : Nat) =>
+    option 0 (fun (w : MulFits a b) => natMul a b w) (mulFits a b)
+
+def zkDiv : Unit -> (a k : Nat) -> Nat :=
+  fun (_ : Unit) (a k : Nat) =>
+    option 0 (fun (d : NonZero Nat) => natDiv a d) (nonZero k)
+
+def zkMod : Unit -> (a k : Nat) -> Nat :=
+  fun (_ : Unit) (a k : Nat) =>
+    option 0 (fun (d : NonZero Nat) => natMod a d) (nonZero k)
+
+def zkMix : Unit -> (h w : Nat) -> Nat :=
+  fun (_ : Unit) (h w : Nat) =>
+    zkMod unit (zkAdd unit (zkMul unit (zkMod unit h 4294967291) 65599) (zkMod unit w 4294967291)) 4294967291
+
+def hash2 : (a b : Nat) -> Nat :=
+  fun (a b : Nat) => zkMix unit (zkMix unit 2166136261 a) b
+
+def hash4 : (x : Nat) -> Nat :=
+  fun (x : Nat) => fold (fun (h : Nat) => zkMix unit h x) 2166136261 4
+
+def zkScorePos : Unit -> (a0 a1 b0 b1 : Nat) -> Nat :=
+  fun (_ : Unit) (a0 a1 b0 b1 : Nat) =>
+    zkAdd unit (zkAdd unit (zkMul unit a0 b0) (zkMul unit a1 b1)) 2147483648
+
+def zkScoreNeg : Unit -> (a0 a1 b0 b1 : Nat) -> Nat :=
+  fun (_ : Unit) (a0 a1 b0 b1 : Nat) =>
+    zkMul unit 32768 (zkAdd unit (zkAdd unit a0 a1) (zkAdd unit b0 b1))
+
+def zkBefore : Unit -> (px nx hx py ny hy : Nat) -> Flag :=
+  fun (_ : Unit) (px nx hx py ny hy : Nat) =>
+    (fun (lhs rhs : Nat) =>
+      flagIf (natLe lhs rhs)
+        (flagIf (natEq lhs rhs) (flagIf (natLe hy hx) flagNo flagYes) flagNo)
+        flagYes)
+      (zkAdd unit px ny)
+      (zkAdd unit py nx)
+
+def zkBit : Unit -> (f : Flag) -> Nat :=
+  fun (_ : Unit) (f : Flag) => flagIf f 1 0
+
+def topAt : (k rank q0 : Nat) -> Nat :=
+  fun (k rank q0 : Nat) =>
+    (fun (u0 : Nat) =>
+      (fun (pA nA pB nB : Nat) =>
+        (fun (rA rB keff : Nat) =>
+          flagIf (natLe keff rank) 0
+            (flagIf (natEq rA rank) 70 (flagIf (natEq rB rank) 40 11)))
+          (zkAdd unit (zkBit unit (zkBefore unit pB nB 40 pA nA 70)) (zkBit unit (zkBefore unit pB nB 11 pA nA 70)))
+          (zkAdd unit (zkBit unit (zkBefore unit pA nA 70 pB nB 40)) (zkBit unit (zkBefore unit pB nB 11 pB nB 40)))
+          (flagIf (natLe k 3) k 3))
+        (zkScorePos unit 60000 40000 u0 40000)
+        (zkScoreNeg unit 60000 40000 u0 40000)
+        (zkScorePos unit 10000 40000 u0 40000)
+        (zkScoreNeg unit 10000 40000 u0 40000))
+      (zkMod unit q0 65536)
+
+def zkPow256 : Unit -> (p : Nat) -> Nat :=
+  fun (_ : Unit) (p : Nat) =>
+    flagIf (natEq p 0) 1
+      (flagIf (natEq p 1) 256
+        (flagIf (natEq p 2) 65536
+          (flagIf (natEq p 3) 16777216 4294967296)))
+
+def zkCheck : Unit -> (bp bp2 wantPre wantSuf s0 cand : Nat) -> Nat :=
+  fun (_ : Unit) (bp bp2 wantPre wantSuf s0 cand : Nat) =>
+    flagIf (natEq (zkMod unit cand bp) wantPre)
+      (flagIf (natEq (zkDiv unit cand bp2) wantSuf)
+        (flagIf (natEq (zkMod unit (zkDiv unit cand bp) 65536) s0) 0 2)
+        1)
+      1
+
+def splice : (p snip : Nat) -> Nat :=
+  fun (p snip : Nat) =>
+    (fun (bp s0 : Nat) =>
+      (fun (bp1 bp2 : Nat) =>
+        zkAdd unit (zkMod unit 21542142465 bp)
+          (zkAdd unit (zkMul unit s0 bp) (zkMul unit (zkDiv unit 21542142465 bp1) bp2)))
+        (zkMul unit bp 256) (zkMul unit bp 65536))
+      (zkPow256 unit (zkMod unit p 5)) (zkMod unit snip 65536)
+
+def checkSplice : (p snip : Nat) -> Nat :=
+  fun (p snip : Nat) =>
+    (fun (bp s0 : Nat) =>
+      (fun (bp1 bp2 : Nat) =>
+        (fun (wantPre wantSuf : Nat) =>
+          zkCheck unit bp bp2 wantPre wantSuf s0
+            (zkAdd unit wantPre (zkAdd unit (zkMul unit s0 bp) (zkMul unit wantSuf bp2))))
+          (zkMod unit 21542142465 bp) (zkDiv unit 21542142465 bp1))
+        (zkMul unit bp 256) (zkMul unit bp 65536))
+      (zkPow256 unit (zkMod unit p 5)) (zkMod unit snip 65536)
+
+def checkMid : (p snip : Nat) -> Nat :=
+  fun (p snip : Nat) =>
+    (fun (bp s0 : Nat) =>
+      (fun (bp1 bp2 : Nat) =>
+        (fun (wantPre wantSuf badS : Nat) =>
+          zkCheck unit bp bp2 wantPre wantSuf s0
+            (zkAdd unit wantPre (zkAdd unit (zkMul unit badS bp) (zkMul unit wantSuf bp2))))
+          (zkMod unit 21542142465 bp) (zkDiv unit 21542142465 bp1)
+          (flagIf (natEq s0 65535) 65534 (zkAdd unit s0 1)))
+        (zkMul unit bp 256) (zkMul unit bp 65536))
+      (zkPow256 unit (zkMod unit p 5)) (zkMod unit snip 65536)
+
+def checkOff : (p snip : Nat) -> Nat :=
+  fun (p snip : Nat) =>
+    (fun (bp s0 : Nat) =>
+      (fun (bp1 bp2 : Nat) =>
+        (fun (wantPre wantSuf : Nat) =>
+          (fun (sp : Nat) =>
+            zkCheck unit bp bp2 wantPre wantSuf s0 (zkAdd unit sp bp2))
+            (zkAdd unit wantPre (zkAdd unit (zkMul unit s0 bp) (zkMul unit wantSuf bp2))))
+          (zkMod unit 21542142465 bp) (zkDiv unit 21542142465 bp1))
+        (zkMul unit bp 256) (zkMul unit bp 65536))
+      (zkPow256 unit (zkMod unit p 5)) (zkMod unit snip 65536)
