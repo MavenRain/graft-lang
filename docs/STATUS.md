@@ -1,15 +1,46 @@
 # graft-lang status
 
-This build completes slice S10 (M3 agent CLI: `langc fmt`, `langc check --json`
-with `docs/CHECK-JSON.md`, `langc mcp` read-only stdio JSON-RPC 2.0 server,
-`build/fmttool` and `build/mcptool`, keeping `CHECKER_FILES` and `CHECKER_HASH`
-untouched) on top of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`),
-milestone M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) and
-milestone M2 (S7 `479819a`, S8 `cba72f3`, S9 `617497b`). Slice S11 (`SKILL.md`,
-final `AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md`) comes
-next.
+This build completes slice S11 (M3 agent documentation and offline token
+comparison: `SKILL.md` with 5 graded guest-mode examples in `examples/skill/`,
+`test/skilltool.c`, final `AGENTS.md`, final `README.md` when-to decision
+table, `docs/TOKENS.md`, `test/tokcount.c`, and 10 static Python/Rust
+baselines in `test/baseline/`, keeping `CHECKER_FILES` and `CHECKER_HASH`
+untouched) on top of milestone M0 (seed `4dba639`, S1 `6613505`, S2
+`fb52e86`), milestone M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6
+`012fd9c`), milestone M2 (S7 `479819a`, S8 `cba72f3`, S9 `617497b`), and M3
+slice S10 (`8345e39`). Slice S12 (discovery and x402 payment manifests:
+`server.json`, `docs/openapi.yaml`, `langc serve` with 402 pricing,
+`.github/FUNDING.yml`, `funding.json`, `llms.txt`,
+`.well-known/ai-donate.json`) comes next.
 
 ## Implemented
+
+- M3 docs and offline token comparison (`A1`, `Q-S11-1` to `Q-S11-4` all (a),
+  R1): `SKILL.md` follows the Agent Skills standard (`name: graft-lang` and
+  `description` YAML front matter, `Routing rule`, `The loop`, `Verbs`, and
+  `Examples`) with 5 graded canonical guest-mode examples
+  (`examples/skill/g1.lang` to `g5.lang`: basic `Vec`/`Real`/`sim`, cubical
+  `Path` L1 and `compPath`, `apply`/`hcomp` L2 boundaries and fallback,
+  `rewrite` L3 morphism plus SQLite `add`/`query` workflow, and multi-target
+  `OpPos` verification across `--wasm`, `--esm`, `--riscv` and `--evm`);
+  `test/skilltool.c` (`build/skilltool`) verifies front matter, sections,
+  balanced code fences, absence of U+2013/U+2014 dashes, and byte-exact block
+  equality with `examples/skill/g1..g5.lang`; `AGENTS.md` and `README.md` are
+  upgraded from S0 drafts to final M3 versions covering all 14 CLI verbs, 7
+  MCP tools, concrete decision table against Python and Rust, and funding
+  pointer (`Q-S1-9 (a)`); `test/tokcount.c` (`build/tokcount`) computes exact
+  bytes, lexical tokens, `ceil(bytes / 4)`, and half-up percent ratios across
+  all 15 files (`examples/skill/g1..g5.lang` and static
+  `test/baseline/g1..g5.{py,rs}`, explicitly labeled offline estimates and not
+  a model tokenizer); `docs/TOKENS.md` records the disclosures, reproduced
+  tables (58% lexical tokens / 76% estimate vs Python; 32% / 48% vs Rust),
+  and one-time `python3`/`rustc` baseline check; `Makefile` adds
+  `build/skilltool` and `build/tokcount` (16 Clang targets) with
+  `CHECKER_FILES` untouched; `test/gate.sh` checks R1 static scans on both new
+  C tools, `skilltool`, `check` + `fmt --check` on `g1..g5.lang`, replays all
+  31 `$ build/langc ...` commands in `SKILL.md`, verifies all 4 G5 targets
+  (Wasm, ESM, RISC-V, EVM), and compares `build/tokcount` byte for byte
+  against `docs/TOKENS.md` without calling `python3` or `rustc`.
 
 - M3 agent CLI (`A1`, `Q-S10-1` to `Q-S10-4` all (a), R1): `src/fmt.{h,c}`
   implements an AST canonical surface syntax printer (`langc [--kit] fmt

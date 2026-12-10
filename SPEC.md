@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S9 (milestones M0, M1 and M2 complete; M2 completes S7 T1 run targets, S8 T2 `--riscv` and S9 T2 `--evm`).
+Status: draft at slice S11 (milestones M0, M1 and M2 complete; M3 slices S10 agent CLI and S11 docs and token comparison complete).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -653,6 +653,19 @@ O20 records the host CLI gap found by the probe.
   scans over `src/fmt.c`, `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`).
   RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 9 and 11).
   Implemented in S10.
+- O27 (`Q-S11-1` to `Q-S11-4`). S11 M3 agent documentation and offline token
+  comparison (`SKILL.md` with YAML front matter and 5 graded guest-mode
+  examples `examples/skill/g1.lang` to `g5.lang` verified verbatim by C99
+  `test/skilltool.c` (`build/skilltool`), checked with `langc check` and
+  `langc fmt --check`, with all 31 `$ build/langc ...` command blocks replayed
+  and all 4 G5 build targets verified in `test/gate.sh`; final `AGENTS.md` and
+  final `README.md` when-to decision table; C99 `test/tokcount.c`
+  (`build/tokcount`) offline lexical and `ceil(bytes / 4)` counter over
+  `examples/skill/g1..g5.lang` and static `test/baseline/g1..g5.{py,rs}`,
+  reproduced byte for byte against `docs/TOKENS.md` without calling `python3`
+  or `rustc` in `test/gate.sh`; `CHECKER_FILES` and `CHECKER_HASH` untouched).
+  RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 9 and 11).
+  Implemented in S11.
 
 ## 10. Milestones
 
@@ -663,17 +676,21 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M3 S10 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
-`fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) and M2
-(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) are complete; M3 S10 is staged. S10
-adds the agent CLI surface under rulings `Q-S10-1` to `Q-S10-4` (all (a)):
-`src/fmt.{h,c}` (`langc [--kit] fmt [--check] PROG`), `src/check_json.{h,c}` +
-`docs/CHECK-JSON.md` (`langc [--kit] check --json PROG`, `graft-check-v1`, 56
-hints, `CHECKER_HASH` unchanged), `src/jsonin.{h,c}` + `src/mcp.{h,c}` (`langc
-[--kit] [--db DB] mcp` read-only stdio NDJSON JSON-RPC 2.0 server with 7
-read-only tools), `test/fmttool.c` (`build/fmttool`) and `test/mcptool.c`
-(`build/mcptool`), gated across 14 TinyCC + Clang targets, 35 fixed-point
-files, 16 `fmt` CLI checks, 48 `check --json` checks (56 hints / 0 missing),
-45 MCP requests / 23 tool calls / 23 error checks / 5 CLI refusals (DB SHA-256
-read-only invariant) and extended R1 static scans. Slice S11 (`SKILL.md`, final
-`AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md`) comes next.
+Status (M3 S11 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+`fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`), M2
+(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) and M3 S10 (`8345e39`) are
+complete; M3 S11 is staged. S11 adds the M3 documentation and offline token
+comparison under rulings `Q-S11-1` to `Q-S11-4` (all (a)), keeping
+`CHECKER_FILES` and `CHECKER_HASH` untouched: `SKILL.md` with 5 graded
+guest-mode examples (`examples/skill/g1.lang` to `g5.lang`) and C99
+`test/skilltool.c` (`build/skilltool`), final `AGENTS.md` and final
+`README.md` when-to decision table, and `docs/TOKENS.md` with C99
+`test/tokcount.c` (`build/tokcount`) and 10 static baselines
+(`test/baseline/g1..g5.{py,rs}`), gated across 16 TinyCC + Clang targets, 5
+graded `SKILL.md` examples (`check` + `fmt --check`), 31 replayed command
+blocks, 4 verified G5 build targets (`--wasm`, `--esm`, `--riscv`, `--evm`),
+15 counted token-comparison files with byte-exact table reproduction, and R1
+static scans over `test/skilltool.c` and `test/tokcount.c`. Slice S12
+(discovery and x402 payment manifests: `server.json`, `docs/openapi.yaml`,
+`langc serve` with 402 pricing, `.github/FUNDING.yml`, `funding.json`,
+`llms.txt`, `.well-known/ai-donate.json`) comes next.

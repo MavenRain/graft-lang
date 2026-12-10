@@ -24,6 +24,7 @@ mkdir -p "$tmp"
 hold_pid=
 cleanup() {
   [ -n "${hold_pid:-}" ] && kill "$hold_pid" 2>/dev/null || true
+  rm -f build/skill-g4.db build/skill-g5.wasm build/skill-g5.mjs build/skill-g5.elf build/skill-g5.evm.hex
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -1861,6 +1862,169 @@ mcp_usage dup-db build/langc --db "$tmp/s10-mcp.db" --db "$tmp/s10-mcp.db" mcp
 mcp_usage dup-kit build/langc --kit --kit mcp
 mcp_usage extra-arg build/langc mcp extra
 echo "$mcp_serve_out; cli refusals: $mcp_cli checked"
+
+# S11: M3 docs and offline token comparison (SKILL.md, AGENTS.md, README.md, docs/TOKENS.md; Q-S11-1 to Q-S11-4).
+if rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+    test/skilltool.c test/tokcount.c >/dev/null; then
+  echo "FAIL s11 R1 static scan: banned call or float/double in S11 tools"
+  fail=$((fail + 1))
+fi
+
+# U1 + U4 (Q-S11-1 (a)): SKILL.md front matter, sections, verbatim g1..g5 blocks,
+# check + fmt --check, full `$ build/langc ...` command block replay, and 4-target verification.
+skill_failed=0
+status=0
+skill_tool_out=$(build/skilltool SKILL.md examples/skill 2>&1) || status=$?
+if [ "$status" -ne 0 ] || [ "$skill_tool_out" != "skilltool: 5 program blocks equal their files" ]; then
+  echo "FAIL skilltool: rc=$status out=$skill_tool_out"
+  skill_failed=$((skill_failed + 1))
+fi
+
+skill_examples=0
+for sg in g1 g2 g3 g4 g5; do
+  sp="examples/skill/$sg.lang"
+  skill_examples=$((skill_examples + 1))
+  if [ "$(build/langc check "$sp" 2>&1)" != "ok" ]; then
+    echo "FAIL skill check $sp"
+    skill_failed=$((skill_failed + 1))
+  fi
+  status=0
+  build/langc fmt --check "$sp" >"$tmp/sk-fmt.out" 2>"$tmp/sk-fmt.err" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$tmp/sk-fmt.out" ] || [ -s "$tmp/sk-fmt.err" ]; then
+    echo "FAIL skill fmt --check $sp: rc=$status err=$(head -n 1 "$tmp/sk-fmt.err")"
+    skill_failed=$((skill_failed + 1))
+  fi
+done
+
+mkdir -p "$tmp/skill-cmds"
+awk -v dir="$tmp/skill-cmds" '
+  BEGIN { in_fence = 0; idx = 0; active = 0 }
+  /^```/ {
+    in_fence = !in_fence
+    if (!in_fence) active = 0
+    next
+  }
+  in_fence && substr($0, 1, 14) == "$ build/langc " {
+    idx++
+    active = 1
+    cmdf = sprintf("%s/%03d.cmd", dir, idx)
+    wantf = sprintf("%s/%03d.want", dir, idx)
+    print substr($0, 3) > cmdf
+    close(cmdf)
+    printf "" > wantf
+    close(wantf)
+    next
+  }
+  in_fence && active {
+    wantf = sprintf("%s/%03d.want", dir, idx)
+    print $0 >> wantf
+    close(wantf)
+  }
+' SKILL.md
+
+rm -f build/skill-g4.db build/skill-g5.wasm build/skill-g5.mjs build/skill-g5.elf build/skill-g5.evm.hex
+skill_cmds=0
+for scmdf in "$tmp/skill-cmds"/*.cmd; do
+  [ -f "$scmdf" ] || continue
+  swantf="${scmdf%.cmd}.want"
+  scmd=$(cat "$scmdf")
+  skill_cmds=$((skill_cmds + 1))
+  want_rc=0
+  if rg -q -F '"ok":false' "$swantf"; then
+    want_rc=1
+  fi
+  status=0
+  # shellcheck disable=SC2086
+  set -- $scmd
+  "$@" >"$tmp/sk-cmd.out" 2>"$tmp/sk-cmd.err" || status=$?
+  if [ "$status" -ne "$want_rc" ] || ! cmp -s "$swantf" "$tmp/sk-cmd.out"; then
+    echo "FAIL skill cmd ($scmd): want rc=$want_rc got rc=$status"
+    skill_failed=$((skill_failed + 1))
+  elif [ "$want_rc" -eq 0 ] && [ -s "$tmp/sk-cmd.err" ]; then
+    echo "FAIL skill cmd stderr ($scmd): $(head -n 1 "$tmp/sk-cmd.err")"
+    skill_failed=$((skill_failed + 1))
+  elif [ "$want_rc" -eq 1 ]; then
+    case "$(head -n 1 "$tmp/sk-cmd.err")" in
+      'langc: '*) ;;
+      *) echo "FAIL skill cmd err prefix ($scmd): $(head -n 1 "$tmp/sk-cmd.err")"; skill_failed=$((skill_failed + 1)) ;;
+    esac
+  fi
+done
+
+if [ "$skill_cmds" -eq 0 ]; then
+  echo "FAIL skill: no command blocks found in SKILL.md"
+  skill_failed=$((skill_failed + 1))
+fi
+
+# Verify all four G5 build targets produced by SKILL.md commands.
+skill_targets=0
+if wasm-validate build/skill-g5.wasm 2>"$tmp/sk-t.err" &&
+   [ -z "$(build/notraptool build/skill-g5.wasm 2>&1)" ] &&
+   [ "$(node test/run-wasm.mjs build/skill-g5.wasm cbCount)" = "3" ] &&
+   [ "$(node test/run-wasm.mjs build/skill-g5.wasm topCount)" = "2" ] &&
+   [ "$(node test/run-wasm.mjs build/skill-g5.wasm rwCount)" = "3" ]; then
+  skill_targets=$((skill_targets + 1))
+else
+  echo "FAIL skill g5 wasm verification"
+  skill_failed=$((skill_failed + 1))
+fi
+if [ -z "$(build/esmtool build/skill-g5.mjs 2>&1)" ] &&
+   ! rg -q '\bthrow\b' build/skill-g5.mjs &&
+   [ "$(node test/run-esm.mjs build/skill-g5.mjs cbCount)" = "3" ] &&
+   [ "$(node test/run-esm.mjs build/skill-g5.mjs topCount)" = "2" ] &&
+   [ "$(node test/run-esm.mjs build/skill-g5.mjs rwCount)" = "3" ]; then
+  skill_targets=$((skill_targets + 1))
+else
+  echo "FAIL skill g5 esm verification"
+  skill_failed=$((skill_failed + 1))
+fi
+if build/rvtool build/skill-g5.elf --check >/dev/null 2>&1 &&
+   [ "$(printf 'cbCount\ntopCount\nrwCount\n' | build/rvtool build/skill-g5.elf --run 2>/dev/null | tr '\n' ' ')" = "3 2 3 " ]; then
+  skill_targets=$((skill_targets + 1))
+else
+  echo "FAIL skill g5 riscv verification"
+  skill_failed=$((skill_failed + 1))
+fi
+if build/evmtool verify build/skill-g5.evm.hex >/dev/null 2>&1; then
+  skill_targets=$((skill_targets + 1))
+else
+  echo "FAIL skill g5 evm verification"
+  skill_failed=$((skill_failed + 1))
+fi
+rm -f build/skill-g4.db build/skill-g5.wasm build/skill-g5.mjs build/skill-g5.elf build/skill-g5.evm.hex
+fail=$((fail + skill_failed))
+echo "skill: $skill_examples examples checked, $skill_cmds commands replayed, $skill_targets targets verified, $skill_failed failed"
+
+# U3 + U4 (Q-S11-2 (a), Q-S11-3 (a), Q-S11-4 (a)): docs/TOKENS.md offline count reproduction.
+tokens_files=0
+tokens_bad=0
+for tg in g1 g2 g3 g4 g5; do
+  for tf in "examples/skill/$tg.lang" "test/baseline/$tg.py" "test/baseline/$tg.rs"; do
+    if [ -s "$tf" ]; then
+      tokens_files=$((tokens_files + 1))
+    else
+      echo "FAIL tokens: missing or empty $tf"
+      tokens_bad=1
+    fi
+  done
+done
+tokens_rc=0
+build/tokcount examples/skill test/baseline >"$tmp/tok.table" 2>"$tmp/tok.err" || tokens_rc=$?
+awk '$0 == "<!-- tokcount:end -->" { on = 0 } on { print } $0 == "<!-- tokcount:begin -->" { on = 1 }' docs/TOKENS.md >"$tmp/tok.doc"
+if [ "$tokens_rc" -ne 0 ] || [ -s "$tmp/tok.err" ] || [ ! -s "$tmp/tok.doc" ] || ! cmp -s "$tmp/tok.table" "$tmp/tok.doc"; then
+  echo "FAIL tokens: docs/TOKENS.md table does not match build/tokcount output"
+  tokens_bad=1
+fi
+if ! rg -q -F 'not the counts of a model tokenizer' docs/TOKENS.md; then
+  echo "FAIL tokens: docs/TOKENS.md missing offline-estimate disclaimer"
+  tokens_bad=1
+fi
+fail=$((fail + tokens_bad))
+if [ "$tokens_bad" -eq 0 ]; then
+  echo "tokens: $tokens_files files counted, table reproduced"
+else
+  echo "tokens: $tokens_files files counted, table NOT reproduced"
+fi
 
 rm -rf "$tmp"
 

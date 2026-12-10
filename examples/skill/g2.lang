@@ -1,0 +1,50 @@
+def sz1 : Size :=
+  szS sz0
+
+def sz2 : Size :=
+  szS sz1
+
+def a0 : Code :=
+  codeAtom sz0
+
+def a1 : Code :=
+  codeAtom sz1
+
+def a2 : Code :=
+  codeAtom sz2
+
+def seqLeft : Code :=
+  codeNode (codeNode a0 a1) a2
+
+def seqRight : Code :=
+  codeNode a0 (codeNode a1 a2)
+
+def assocPath : Path Code seqLeft seqRight :=
+  fun (i : I) => codeAssoc a0 a1 a2 i
+
+def assocBack : Path Code seqRight seqLeft :=
+  fun (i : I) => assocPath @ ~i
+
+def embedPreserves : (x y : Code) -> Path Code x y -> Path Vec (embed x) (embed y) :=
+  fun (x y : Code) (p : Path Code x y) (i : I) => embed (p @ i)
+
+def l1Assoc : Path Vec (embed seqLeft) (embed seqRight) :=
+  refl
+
+def l1ViaPath : Path Vec (embed seqLeft) (embed seqRight) :=
+  embedPreserves seqLeft seqRight assocPath
+
+def roundTrip : Path Code seqLeft seqLeft :=
+  compPath seqLeft seqRight seqLeft assocPath assocBack
+
+def roundAt0 : Path Code (roundTrip @ i0) seqLeft :=
+  refl
+
+def roundAt1 : Path Code (roundTrip @ i1) seqLeft :=
+  refl
+
+def muEq : Path Meaning (mu seqLeft) (mu seqRight) :=
+  refl
+
+def selfGe : Sum Unit Unit :=
+  realLe (sim (embed seqLeft) (embed seqRight)) (sim (embed seqRight) (embed seqRight))

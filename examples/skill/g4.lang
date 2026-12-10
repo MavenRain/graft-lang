@@ -1,0 +1,62 @@
+def sz1 : Size :=
+  szS sz0
+
+def sz2 : Size :=
+  szS sz1
+
+def sz3 : Size :=
+  szS sz2
+
+def sz4 : Size :=
+  szS sz3
+
+def a0 : Code :=
+  codeAtom sz0
+
+def a1 : Code :=
+  codeAtom sz1
+
+def a2 : Code :=
+  codeAtom sz2
+
+def a3 : Code :=
+  codeAtom sz3
+
+def a4 : Code :=
+  codeAtom sz4
+
+def seqLeft : Code :=
+  codeNode (codeNode a0 a1) a2
+
+def seqRight : Code :=
+  codeNode a0 (codeNode a1 a2)
+
+def seqSwap : Code :=
+  codeNode a0 (codeNode a2 a1)
+
+def seqAlt : Code :=
+  codeNode a3 a4
+
+def phi : Addr :=
+  addrAt sz1
+
+def cb : Codebase :=
+  cbAdd seqAlt (cbAdd seqSwap (cbAdd seqRight cbEmpty))
+
+def top1 : TopK sz1 :=
+  retrieve sz1 seqLeft cb
+
+def top1Count : Size :=
+  topKLen sz1 top1
+
+def top1Hit : FreeMon Code :=
+  topKItems sz1 top1
+
+def top1IsRight : Path (FreeMon Code) top1Hit (fmCons Code seqRight (fmUnit Code)) :=
+  refl
+
+def rwCb : Codebase :=
+  rewrite sz1 seqLeft phi (fun (_ : Code) => a3) (fun (_ : Code) => none) cb
+
+def l3Morphism : Path (FreeMon Meaning) (muRange rwCb) (rewriteMeaning sz1 (mu seqLeft) phi (fun (_ : Code) => a3) (fun (_ : Code) => none) (muRange cb)) :=
+  refl

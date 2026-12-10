@@ -326,6 +326,38 @@ and ruled Q-S10-1 to Q-S10-4 on 2026-12-10 (S10 STEP 1, one dialog).
   extend R1 static scans to `src/fmt.c`, `src/check_json.c`, `src/jsonin.c`
   and `src/mcp.c`.
 
+### The S11 rulings
+
+The USER accepted S10 commit `8345e39` (tree `6e4d5b08`) as the S11 baseline,
+and ruled Q-S11-1 to Q-S11-4 on 2026-12-10 (S11 STEP 1, one dialog).
+
+- Q-S11-1 (a). `SKILL.md` graded examples and verification harness. Write 5
+  graded guest-mode examples `examples/skill/g1.lang` to `g5.lang`
+  (progressing from basic guest definitions through cubical `Path` laws,
+  `apply`/`hcomp` boundary checks, `rewrite` plus SQLite `query` workflow, to
+  multi-target verification), included verbatim in `SKILL.md`. Add C99
+  `test/skilltool.c` (`build/skilltool`) verifying YAML front matter (`name`
+  and `description`), required sections, absence of U+2013/U+2014 dashes, and
+  byte-for-byte equality of every program block with its file. Gate each
+  `examples/skill/gN.lang` through `langc check` and `langc fmt --check`,
+  replay every `$ build/langc ...` command block in `SKILL.md`, and verify the
+  four G5 build targets (`--wasm`, `--esm`, `--riscv`, `--evm`).
+- Q-S11-2 (a). Token counter tool and `docs/TOKENS.md` reproduction. Add C99
+  `test/tokcount.c` (`build/tokcount`) counting exact bytes, lexical tokens
+  (maximal runs of `[A-Za-z0-9_]` or single non-whitespace bytes),
+  `ceil(bytes / 4)`, and half-up percent ratios against Python and Rust,
+  explicitly labeled as offline estimates and not counts from a model
+  tokenizer. `test/gate.sh` recomputes `build/tokcount examples/skill
+  test/baseline` and compares byte for byte against the `<!-- tokcount:begin
+  -->` to `<!-- tokcount:end -->` block in `docs/TOKENS.md`.
+- Q-S11-3 (a). Static Python and Rust baselines. Commit `test/baseline/g1.py`
+  to `g5.py` and `test/baseline/g1.rs` to `g5.rs` as static comparison
+  baselines checked offline without calling `python3` or `rustc` in
+  `test/gate.sh`.
+- Q-S11-4 (a). Token comparison task set. Use the five `SKILL.md` guest
+  programs (`examples/skill/g1.lang` to `g5.lang`) verbatim as the comparison
+  tasks for `docs/TOKENS.md`.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -564,17 +596,19 @@ Lean 4 export.
 ## 9. The agent surface (A1)
 
 Slice S10 implements the first three M3 agent CLI deliverables (`Q-S10-1` to
-`Q-S10-4` all (a)); S11 and S12 complete docs, token comparison and manifests.
+`Q-S10-4` all (a)); slice S11 implements `SKILL.md`, final `AGENTS.md`, final
+`README.md` when-to table, and `docs/TOKENS.md` (`Q-S11-1` to `Q-S11-4` all
+(a)); slice S12 completes discovery and x402 payment manifests.
 
 | Item | Place |
 |---|---|
 | One canonical form per operation, `langc fmt` | `src/fmt.{h,c}` (S10); `langc [--kit] fmt [--check] PROG`, fixed point on all 35 domain + example files, AST round-trip self-check, `add` hash invariance |
 | `langc check --json` with fix hints and counts (parsed, typed, laws discharged) | `src/check_json.{h,c}`, `src/main.c`, `docs/CHECK-JSON.md` (S10); `graft-check-v1` schema with `line`/`col` and 56-code sorted hint table, `CHECKER_HASH` untouched |
 | Database queries for agents (`callers`, `dependents`, `type`, `find-by-signature`, `name`, `hash`, `refs`, `history`) | `langc query` (S3), also exposed read-only in `langc mcp` (S10) |
-| `SKILL.md` with 3 to 5 graded examples | `SKILL.md` (S11) |
+| `SKILL.md` with 3 to 5 graded examples | `SKILL.md`, `examples/skill/g1.lang` to `g5.lang`, `test/skilltool.c` (`build/skilltool`) (S11); front matter, verbatim blocks, `check` + `fmt --check`, all `$ build/langc ...` commands replayed, 4 targets verified |
 | `langc mcp`, an MCP server in C | `src/jsonin.{h,c}`, `src/mcp.{h,c}` (S10); read-only stdio NDJSON JSON-RPC 2.0, `langc [--kit] [--db DB] mcp`, 7 read-only tools |
-| `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (drafts in S0) |
-| Token-count comparison against Python and Rust | `docs/TOKENS.md` |
+| `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (final M3 versions in S11; full S1 to S10 CLI + MCP reference, funding pointer per `Q-S1-9 (a)`, concrete decision table vs Python and Rust) |
+| Token-count comparison against Python and Rust | `docs/TOKENS.md`, `test/tokcount.c` (`build/tokcount`), `test/baseline/g1..g5.{py,rs}` (S11); offline lexical and `ceil(bytes / 4)` counts reproduced byte for byte in `test/gate.sh` without calling `python3` or `rustc` |
 | MCP registry entry, OpenAPI description, price in the 402 response | `server.json`, `docs/openapi.yaml` |
 | Paid verification tools ($0.01 to $0.20 per call): verify a rewrite transaction, check boundary laws, verify a zkVM apply proof | x402 endpoint (Q-S1-9) |
 | `FUNDING.yml`, `funding.json`, `llms.txt`, `.well-known/ai-donate.json` | repo root and `.github/` (Q-S1-9) |
@@ -893,3 +927,26 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   and hint-table completeness, and R1 static scans extended to `src/fmt.c`,
   `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`. (b) Single combined
   `build/agenttool` binary.
+- Q-S11-1. RULED 2026-12-10 (USER): (a).
+  (section 9, `SKILL.md` graded examples and gate harness). (a) Five graded
+  guest-mode examples `examples/skill/g1.lang` to `g5.lang` verbatim in
+  `SKILL.md`, C99 `test/skilltool.c` checking block equality, YAML front
+  matter and absence of dashes, gate `check` + `fmt --check` on each file, and
+  replay of every `$ build/langc ...` command block against `SKILL.md`. (b)
+  Three inline-only examples checked by shell extraction without `skilltool`.
+- Q-S11-2. RULED 2026-12-10 (USER): (a).
+  (section 9, token counter methodology for `docs/TOKENS.md`). (a) C99
+  `test/tokcount.c` (`build/tokcount`) lexical counter reporting exact bytes,
+  lexical tokens, `ceil(bytes / 4)` and percent ratios, labeled as offline
+  estimates (not a model tokenizer), recomputed and `cmp`-checked against the
+  marker block in `docs/TOKENS.md` in `test/gate.sh`. (b) External model
+  tokenizer dependency (`tiktoken`).
+- Q-S11-3. RULED 2026-12-10 (USER): (a).
+  (section 9, Python and Rust baseline verification in `test/gate.sh`). (a)
+  Commit static `test/baseline/g1..g5.py` and `test/baseline/g1..g5.rs` and
+  keep `test/gate.sh` static-only (no `python3` or `rustc` dependency). (b)
+  Require `python3` and `rustc` execution inside `test/gate.sh`.
+- Q-S11-4. RULED 2026-12-10 (USER): (a).
+  (section 9, benchmark task set for `docs/TOKENS.md`). (a) Reuse the five
+  `SKILL.md` graded guest programs `examples/skill/g1.lang` to `g5.lang`
+  verbatim. (b) Create a separate benchmark suite unrelated to `SKILL.md`.

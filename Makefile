@@ -25,6 +25,8 @@ STORE_TOOL = test/storetool.c $(BASE) $(DB_SRC) $(filter-out src/front/lower.c,$
 MODEL_TOOL = test/modeltool.c $(BASE) $(DB_SRC) $(MODEL_SRC) $(filter-out src/front/lower.c,$(FRONT))
 FMT_TOOL = test/fmttool.c src/fmt.c src/check_json.c $(BASE) $(filter-out src/front/lower.c,$(FRONT))
 MCP_TOOL = test/mcptool.c src/jsonin.c src/front/base.c
+SKILL_TOOL = test/skilltool.c
+TOK_TOOL = test/tokcount.c
 CHECKER_TOOL = src/db/checkerhashtool.c $(BASE)
 CHECKER_FILES = domain/domain.lang src/db/tree.c src/db/tree.h $(filter-out src/front/lower.c src/front/lower.h,$(wildcard src/front/*.c src/front/*.h))
 HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h src/model/*.h)
@@ -32,7 +34,7 @@ HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h src/model/*.h
 .PHONY: build check check-clang clean probe-sqlite
 .DELETE_ON_ERROR:
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/checker_hash.h
+build: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/skilltool build/tokcount build/checker_hash.h
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -100,6 +102,14 @@ build/mcptool: $(MCP_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/mcptool $(MCP_TOOL)
 
+build/skilltool: $(SKILL_TOOL)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/skilltool $(SKILL_TOOL)
+
+build/tokcount: $(TOK_TOOL)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/tokcount $(TOK_TOOL)
+
 # The SQLite amalgamation probe of slice S1. PIN gives the SQLite version.
 SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
 
@@ -131,10 +141,12 @@ check-clang: build/domain.c build/checker_hash.h
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(MODEL_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FMT_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
+	$(CC) $(CLANG_FLAGS) $(SKILL_TOOL)
+	$(CC) $(CLANG_FLAGS) $(TOK_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CHECKER_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/probe/sqlite-probe check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/skilltool build/tokcount build/probe/sqlite-probe check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

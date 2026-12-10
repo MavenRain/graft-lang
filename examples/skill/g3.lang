@@ -1,0 +1,77 @@
+def sz1 : Size :=
+  szS sz0
+
+def sz2 : Size :=
+  szS sz1
+
+def sz3 : Size :=
+  szS sz2
+
+def sz4 : Size :=
+  szS sz3
+
+def a0 : Code :=
+  codeAtom sz0
+
+def a1 : Code :=
+  codeAtom sz1
+
+def a2 : Code :=
+  codeAtom sz2
+
+def a3 : Code :=
+  codeAtom sz3
+
+def a4 : Code :=
+  codeAtom sz4
+
+def phi : Addr :=
+  addrAt sz1
+
+def orig : Code :=
+  codeNode a0 (codeNode a1 a2)
+
+def snip : Code :=
+  a3
+
+def goodCand : Code :=
+  codeNode (codeNode a0 a3) a2
+
+def badCand : Code :=
+  codeNode a4 (codeNode a3 a2)
+
+def filledSplice : Code :=
+  apply phi orig snip none
+
+def filledGood : Code :=
+  apply phi orig snip (some goodCand)
+
+def filledBad : Code :=
+  apply phi orig snip (some badCand)
+
+def onGood : Path CodeNorm (codeOn phi snip filledGood) (codeNorm snip) :=
+  refl
+
+def offGood : Path CodeNorm (codeOff phi snip filledGood) (codeOff phi codeLeaf orig) :=
+  refl
+
+def onBad : Path CodeNorm (codeOn phi snip filledBad) (codeNorm snip) :=
+  refl
+
+def offBad : Path CodeNorm (codeOff phi snip filledBad) (codeOff phi codeLeaf orig) :=
+  refl
+
+def badIsSplice : Path Code filledBad filledSplice :=
+  refl
+
+def goodToSplice : Path Code filledGood filledSplice :=
+  fun (i : I) => codeAssoc a0 a3 a2 i
+
+def fillBox : Path Code filledGood filledSplice :=
+  applyFill filledGood filledSplice goodToSplice
+
+def fillAt0 : Path Code (fillBox @ i0) filledGood :=
+  refl
+
+def fillAt1 : Path Code (fillBox @ i1) filledSplice :=
+  refl
