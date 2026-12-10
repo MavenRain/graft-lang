@@ -1,19 +1,57 @@
 # graft-lang status
 
-This build completes slice S11 (M3 agent documentation and offline token
-comparison: `SKILL.md` with 5 graded guest-mode examples in `examples/skill/`,
-`test/skilltool.c`, final `AGENTS.md`, final `README.md` when-to decision
-table, `docs/TOKENS.md`, `test/tokcount.c`, and 10 static Python/Rust
-baselines in `test/baseline/`, keeping `CHECKER_FILES` and `CHECKER_HASH`
-untouched) on top of milestone M0 (seed `4dba639`, S1 `6613505`, S2
-`fb52e86`), milestone M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6
-`012fd9c`), milestone M2 (S7 `479819a`, S8 `cba72f3`, S9 `617497b`), and M3
-slice S10 (`8345e39`). Slice S12 (discovery and x402 payment manifests:
-`server.json`, `docs/openapi.yaml`, `langc serve` with 402 pricing,
-`.github/FUNDING.yml`, `funding.json`, `llms.txt`,
-`.well-known/ai-donate.json`) comes next.
+This build completes slice S12 (M3 discovery and x402 v2 payment manifests:
+`langc [--kit] [--db DB] serve (--stdio | --port N) --config FILE [--log FILE]`
+in `src/serve*.{c,h}`, `src/base64.{c,h}`, `src/assets.h`, `gen/assets.c`, and
+`src/rvexec.{c,h}`; `TxnApplyRequest.dry_run`; 4 free embedded GET routes and
+3 paid POST verification routes; `server.json`, `docs/openapi.yaml`,
+`docs/SERVE.md`, `docs/serve.example.json`, `llms.txt`,
+`.well-known/ai-donate.json`, and `funding.json` with no repo
+`.github/FUNDING.yml`; version `0.12.0` aligned across manifests and MCP
+`serverInfo`; `test/servetool.c`, `test/disctool.c`, and 20 `--stdio` fixtures
+in `test/serve/`, keeping `CHECKER_FILES` and `CHECKER_HASH` untouched) on top
+of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
+`eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`), milestone M2 (S7
+`479819a`, S8 `cba72f3`, S9 `617497b`), and M3 slices S10 (`8345e39`) and S11
+(`4e0fb59`). Slice S13 (close and full gate audit) comes next.
 
 ## Implemented
+
+- M3 discovery and x402 v2 payment manifests (`A1`, `Q-S1-9 (a)`, `Q-S12-1` to
+  `Q-S12-4` all (a), R1): `src/db/txn.{h,c}` adds `TxnApplyRequest.dry_run`
+  forwarding to `StoreRewriteOpts.dry_run` (default `0` in `apply-txn`);
+  `src/rvexec.{h,c}` extracts the SP1 v6.3.1 RV64IM ELF64 static checker and
+  emulator from `test/rvtool.c` with zero mutable globals, error sink,
+  `rvexec_free` and fixed `realloc` path while keeping `build/rvtool` output
+  byte-identical; `src/base64.{h,c}`, `src/assets.h`, `gen/assets.c`,
+  `src/serve_cfg.{h,c}`, `src/serve_net.{h,c}`, and `src/serve.{h,c}`
+  implement `langc [--kit] [--db DB] serve (--stdio | --port N) --config FILE
+  [--log FILE]` (127.0.0.1-only listener, `--stdio` never calls a facilitator,
+  `--log` JSONL append, strict RFC 4648 base64, integer-only USDC atomic
+  prices, x402 v2 `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` /
+  `PAYMENT-RESPONSE`, v1 `X-PAYMENT` refused with 402, loopback plain-HTTP
+  facilitator routed through `NetOps` of `src/model/http.c`, C99 `tmpfile()`
+  capture, 4 free build-time-embedded GET routes `/llms.txt`, `/openapi.yaml`,
+  `/.well-known/ai-donate.json` and `/server.json`, and 3 paid POST routes:
+  `/v1/verify-txn` dry run at 20000 = $0.02 answering 503 before 402 when
+  `--db` is absent, `/v1/check-laws` at 10000 = $0.01 via `check_json_run`,
+  and `/v1/replay-apply` at 50000 = $0.05 deterministic RV64IM re-execution
+  check, explicitly documented as not a cryptographic proof); `src/main.c`
+  wires `CMD_SERVE` and prefix `--db` for `serve`; `src/mcp.c` and
+  `test/mcptool.c` bump MCP `serverInfo.version` from `"s10"` to `"0.12.0"`;
+  discovery and funding manifests (`server.json`, `docs/openapi.yaml`,
+  `docs/SERVE.md`, `docs/serve.example.json`, `llms.txt`,
+  `.well-known/ai-donate.json`, `funding.json`) carry version `0.12.0` and
+  Base Sepolia test placeholders with `.github/FUNDING.yml` kept absent
+  (account-wide `MavenRain/.github/FUNDING.yml` applies); `Makefile` builds
+  `build/assets.c`, `build/servetool` and `build/disctool` (18 TinyCC + Clang
+  targets) with `CHECKER_FILES` and `CHECKER_HASH` untouched; `test/gate.sh`
+  checks 22 `--stdio` rows (20 fixtures in `test/serve/` plus `--db` 402 offer
+  and `--log` append), 11 serve CLI/config refusals, 53 `build/servetool`
+  rows (AF_UNIX `socketpair`, NetOps fake facilitator, all 3 paid routes,
+  refusals, timeouts, limits and `--log`), `build/disctool` (5 manifests, 4
+  served routes matched, 0 failed), and S12 R1 static scans over all new C
+  sources and tools.
 
 - M3 docs and offline token comparison (`A1`, `Q-S11-1` to `Q-S11-4` all (a),
   R1): `SKILL.md` follows the Agent Skills standard (`name: graft-lang` and

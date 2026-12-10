@@ -22,15 +22,19 @@ transactions; T2 proof form `--riscv` static RV64IM ELF64 for SP1 v6.3.1 with
 `build/rvtool`, `examples/zkcore.lang` and a 4-way differential gate; and T2
 proof form `--evm` chain-agnostic Constantinople EVM anchor bytecode with
 `build/evmtool` verifier, in-process interpreter and `txn/v1` calldata
-bridge), and M3 slices S10 and S11 complete (S10 agent CLI: `langc fmt
+bridge), and M3 slices S10, S11 and S12 complete (S10 agent CLI: `langc fmt
 [--check]`, `langc check --json` with `docs/CHECK-JSON.md`, and read-only
 stdio JSON-RPC 2.0 `langc [--db DB] mcp` server with 7 tools; S11 agent docs
 and offline token comparison: `SKILL.md` with 5 graded verified examples,
 final `AGENTS.md`, final `README.md` decision table, and reproducible
-`docs/TOKENS.md` against Python and Rust). Slice S12 (discovery and x402
-payment manifests: `server.json`, `docs/openapi.yaml`, `langc serve` with 402
-pricing, `.github/FUNDING.yml`, `funding.json`, `llms.txt`,
-`.well-known/ai-donate.json`) comes next. `docs/PLAN.md` holds the rulings,
+`docs/TOKENS.md` against Python and Rust; S12 discovery and x402 v2 payment
+manifests: native `langc [--db DB] serve` with 4 free embedded GET routes and
+3 paid POST routes `/v1/verify-txn`, `/v1/check-laws` and `/v1/replay-apply`,
+`server.json`, `docs/openapi.yaml`, `docs/SERVE.md`,
+`docs/serve.example.json`, `llms.txt`, `.well-known/ai-donate.json`, and
+`funding.json`, version `0.12.0` everywhere, no repo `.github/FUNDING.yml`
+because account-wide `MavenRain/.github/FUNDING.yml` applies). Slice S13
+(close and full gate audit) comes next. `docs/PLAN.md` holds the rulings,
 readings, slices, and open questions.
 
 ## When to use graft-lang
@@ -60,18 +64,27 @@ readings, slices, and open questions.
 - `docs/TOKENS.md`: offline token-count comparison against static Python and
   Rust baselines (`test/baseline/`), reproduced byte for byte by
   `build/tokcount` in `test/gate.sh`.
+- `docs/SERVE.md`, `docs/openapi.yaml`, `docs/serve.example.json`: HTTP/1.1 +
+  x402 v2 server documentation, OpenAPI 3.1.0 description, and Base Sepolia
+  placeholder configuration (`build/servetool` and `build/disctool`).
+- `server.json`, `llms.txt`, `.well-known/ai-donate.json`, `funding.json`:
+  machine-readable MCP registry, LLM index, and placeholder funding manifests
+  (version `0.12.0`; account-wide `MavenRain/.github/FUNDING.yml` applies).
 
 ## Files
 
 - `design/DESIGN.md`: the request, verbatim. It is the only source of the core
   types and core operations.
-- `docs/PLAN.md`: the rulings (`Q-S1-1` to `Q-S11-4`), readings M1 to M7,
+- `docs/PLAN.md`: the rulings (`Q-S1-1` to `Q-S12-4`), readings M1 to M7,
   slices, and open questions.
 - `SPEC.md`: the language specification.
 - `SKILL.md` and `AGENTS.md`: the Agent Skills guide (5 graded examples) and
   coding-agent instructions.
-- `docs/CHECK-JSON.md` and `docs/TOKENS.md`: JSON checker schema and offline
-  token-count comparison against Python and Rust.
+- `docs/CHECK-JSON.md`, `docs/TOKENS.md`, `docs/SERVE.md`, `docs/openapi.yaml`,
+  and `docs/serve.example.json`: JSON checker schema, offline token-count
+  comparison, x402 server guide, OpenAPI 3.1.0 spec, and placeholder config.
+- `server.json`, `llms.txt`, `.well-known/ai-donate.json`, and `funding.json`:
+  discovery and placeholder funding manifests (version `0.12.0`).
 - `examples/` and `examples/skill/`: 34 language examples and 5 graded
   `SKILL.md` programs.
 - `test/baseline/`: static Python and Rust baselines for `docs/TOKENS.md`.

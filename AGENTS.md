@@ -45,9 +45,9 @@ Build and gate:
 - `make build`: builds `build/langc`, `build/fronttool`, `build/pathtool`,
   `build/notraptool`, `build/esmtool`, `build/rvtool`, `build/rvchecktool`,
   `build/evmtool`, `build/storetool`, `build/modeltool`, `build/fmttool`,
-  `build/mcptool`, `build/skilltool`, `build/tokcount`, and
-  `build/checker_hash.h` with TinyCC.
-- `make check-clang`: checks all 16 C targets with `-std=c99 -Wall -Wextra
+  `build/mcptool`, `build/skilltool`, `build/tokcount`, `build/servetool`,
+  `build/disctool`, and `build/checker_hash.h` with TinyCC.
+- `make check-clang`: checks all 18 C targets with `-std=c99 -Wall -Wextra
   -Wswitch-enum -Werror`.
 - `make check`: builds all tools, runs `make check-clang`, `sh test/gate.sh`,
   `sh test/review.sh`, `build/fronttool`, and `build/pathtool`.
@@ -96,6 +96,19 @@ MCP server (`langc mcp`):
 - Read-only tools (7): `check`, `fmt`, `query` (optional `arg` for `history`),
   `callers`, `dependents`, `type`, `find_by_signature`.
 
+HTTP and x402 v2 server (`langc serve`, `docs/SERVE.md`):
+
+- `build/langc [--kit] [--db DB] serve (--stdio | --port N) --config FILE [--log FILE]`:
+  native HTTP/1.1 + x402 v2 server (`127.0.0.1` only in `--port` mode;
+  `--stdio` reads one request and never calls a facilitator).
+- Free `GET` routes (4, build-time embedded via `gen/assets.c`): `/llms.txt`,
+  `/openapi.yaml`, `/.well-known/ai-donate.json`, `/server.json`.
+- Paid `POST` routes (3, x402 v2 `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` /
+  `PAYMENT-RESPONSE`; v1 `X-PAYMENT` refused): `/v1/verify-txn` (dry run
+  against `--db`; 503 before 402 when `--db` is absent), `/v1/check-laws`
+  (`graft-check-v1`), and `/v1/replay-apply` (SP1 RV64IM re-execution check,
+  not a cryptographic proof).
+
 ## Rules for a change
 
 - Gate: `make check` must pass with 0 failures before a change is complete.
@@ -110,7 +123,7 @@ MCP server (`langc mcp`):
   not modify those files unless the slice explicitly changes the checker or
   domain.
 - C99 with TinyCC and strict Clang: `make build` compiles with TinyCC and
-  `make check-clang` must produce 0 warnings across all 16 targets. Do not
+  `make check-clang` must produce 0 warnings across all 18 targets. Do not
   use variable-length arrays. Do not put `default:` in a `switch` over an
   enum.
 - Prose and dashes: use Simplified Technical English and ASCII. Zero U+2013
@@ -121,16 +134,17 @@ MCP server (`langc mcp`):
 
 ## Discovery and funding
 
-Under ruling `Q-S1-9 (a)`, repository funding defaults to the account-wide
-`MavenRain/.github/FUNDING.yml` pointer until concrete payment addresses,
-facilitator details, and live channels are supplied. Slice S12 adds the
-machine-readable discovery and x402 payment manifests (`server.json`,
-`docs/openapi.yaml`, `llms.txt`, `.well-known/ai-donate.json`, `funding.json`,
-`.github/FUNDING.yml`, and `langc serve` with 402 pricing).
+Under rulings `Q-S1-9 (a)` and `Q-S12-3 (a)`, the repository ships version
+`0.12.0` discovery and funding manifests (`server.json`, `docs/openapi.yaml`,
+`docs/SERVE.md`, `docs/serve.example.json`, `llms.txt`,
+`.well-known/ai-donate.json`, and `funding.json`) with Base Sepolia test
+placeholders until live addresses and channels are supplied. The repository
+contains no `.github/FUNDING.yml` because the account-wide
+`MavenRain/.github/FUNDING.yml` covers human sponsorship.
 
 ## Files
 
-- `src/main.c`: CLI dispatch for all 14 `langc` verbs.
+- `src/main.c`: CLI dispatch for all 15 `langc` verbs.
 - `src/front/`: lexer, parser, cubical type checker, evaluator, and IR
   lowering.
 - `src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c`: target emitters.
@@ -141,7 +155,11 @@ machine-readable discovery and x402 payment manifests (`server.json`,
   `bind`, and `rewrite`.
 - `src/fmt.{c,h}`, `src/check_json.{c,h}`, `src/jsonin.{c,h}`, `src/mcp.{c,h}`:
   agent CLI formatter, `graft-check-v1` JSON reporter, strict integer-only
-  JSON parser, and read-only stdio MCP server.
+  JSON parser, and read-only stdio MCP server (version `0.12.0`).
+- `src/serve.{c,h}`, `src/serve_cfg.{c,h}`, `src/serve_net.{c,h}`,
+  `src/base64.{c,h}`, `src/rvexec.{c,h}`, `src/assets.h`, `gen/assets.c`:
+  HTTP/1.1 + x402 v2 server, strict RFC 4648 base64, SP1 RV64IM ELF64
+  emulator, and build-time asset embedder.
 - `domain/domain.lang`: cubical prelude and `graft-lang` base signature.
 - `models/`: pinned prompt templates for CodeRankEmbed Q8_0 and
   FastApply-1.5B-v1.0 Q8_0 (SHA-256 hashes in `PIN`).
@@ -149,8 +167,12 @@ machine-readable discovery and x402 payment manifests (`server.json`,
   examples (`g1.lang` to `g5.lang`).
 - `test/`: `gate.sh`, `review.sh`, C test harnesses (`fronttool`, `pathtool`,
   `notraptool`, `esmtool`, `rvtool`, `rvchecktool`, `evmtool`, `storetool`,
-  `modeltool`, `fmttool`, `mcptool`, `skilltool`, `tokcount`), and static
+  `modeltool`, `fmttool`, `mcptool`, `skilltool`, `tokcount`, `servetool`,
+  `disctool`), `--stdio` serve fixtures (`test/serve/`), and static
   Python/Rust comparison baselines (`test/baseline/`).
+- `server.json`, `llms.txt`, `.well-known/ai-donate.json`, `funding.json`,
+  `docs/openapi.yaml`, `docs/SERVE.md`, `docs/serve.example.json`:
+  discovery, OpenAPI 3.1.0, x402 server docs, and placeholder funding files.
 - `SKILL.md`: Agent Skills guide with 5 graded verified examples.
 - `SPEC.md`, `docs/PLAN.md`, `docs/CHECK-JSON.md`, `docs/TOKENS.md`,
   `docs/STATUS.md`, `docs/VALIDATION.md`: specification, rulings, JSON schema,

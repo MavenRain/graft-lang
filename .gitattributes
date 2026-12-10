@@ -2,3 +2,5 @@
 /vendor/sqlite/sqlite3.c -whitespace
 /vendor/sqlite/sqlite3.h -whitespace
 /vendor/sqlite/sqlite3ext.h -whitespace
+# HTTP fixtures contain protocol CR LF line endings and intentionally invalid bytes.
+test/serve/* -text -whitespace

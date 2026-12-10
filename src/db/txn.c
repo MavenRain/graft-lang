@@ -1515,7 +1515,7 @@ int txn_apply_run(const TxnApplyRequest *req, Arena *arena, FILE *out) {
     ropts.vecs = NULL;
     ropts.law_cost = doc.law_cost;
     ropts.root_hash = doc.base_root;
-    ropts.dry_run = 0;
+    ropts.dry_run = req->dry_run ? 1 : 0;
     ropts.check_root_first = 1;
     ropts.verb = "apply-txn";
     ropts.txn_hook = txn_verify_claims_hook;

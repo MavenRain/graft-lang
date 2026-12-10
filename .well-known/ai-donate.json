@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "entity": {
+    "name": "Example Entity (placeholder, not a real recipient)",
+    "kind": "example"
+  },
+  "contact": {
+    "url": "https://example.invalid/contact"
+  },
+  "channels": [
+    {
+      "kind": "x402",
+      "network": "eip155:84532",
+      "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "payTo": "0x000000000000000000000000000000000000dEaD",
+      "note": "Example placeholder on Base Sepolia. Do not send funds to this address."
+    }
+  ]
+}

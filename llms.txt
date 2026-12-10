@@ -1,0 +1,22 @@
+# graft-lang
+
+> graft-lang is a language for codebase rewriting. A program that can cause a runtime error (a trap) does not compile. The compiler `langc` runs on TinyCC, keeps the codebase in a SQLite store, commits each rewrite as one checked transaction, and writes a Wasm module, an ES module, a RISC-V zkVM ELF or EVM bytecode.
+
+Agents can use the compiler through the `langc mcp` server, or through the paid HTTP routes of `langc serve` (x402 v2). Each link below is a path in the repository.
+
+## Docs
+
+- [Language specification](SPEC.md): the specification of the language and of the compiler
+- [Agent skill](SKILL.md): the skill that tells an agent how to write a graft-lang program
+- [Agent instructions](AGENTS.md): the instructions for an agent that works in this repository
+
+## Tools
+
+- [Check output](docs/CHECK-JSON.md): the JSON output of `langc check --json`, also used by the MCP `check` tool and by the paid route `/v1/check-laws`
+- [HTTP server](docs/SERVE.md): the `langc serve` HTTP and x402 v2 server and its paid routes `/v1/verify-txn`, `/v1/check-laws` and `/v1/replay-apply`
+- [HTTP API](docs/openapi.yaml): the OpenAPI 3.1.0 description of `langc serve`
+
+## Optional
+
+- [Token counts](docs/TOKENS.md): the token counts of the agent documents
+- [Funding](funding.json): the funding manifest (placeholder values)

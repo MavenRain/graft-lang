@@ -2026,6 +2026,143 @@ else
   echo "tokens: $tokens_files files counted, table NOT reproduced"
 fi
 
+# S12: M3 discovery and x402 payment manifests (langc serve, server.json,
+# docs/openapi.yaml, llms.txt, .well-known/ai-donate.json, funding.json; Q-S12-1 to Q-S12-4).
+if rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+    src/serve.c src/serve_cfg.c src/serve_net.c src/base64.c src/rvexec.c \
+    gen/assets.c test/servetool.c test/disctool.c >/dev/null; then
+  echo "FAIL s12 R1 static scan: banned call or float/double in S12 serve sources or tools"
+  fail=$((fail + 1))
+fi
+
+serve_rows=0
+for sv_f in test/serve/row-*.in; do
+  sv_name=$(basename "$sv_f" .in)
+  sv_code=$(printf '%s\n' "$sv_name" | cut -d- -f2)
+  status=0
+  build/langc serve --stdio --config docs/serve.example.json <"$sv_f" >"$tmp/sv.out" 2>"$tmp/sv.err" || status=$?
+  sv_line=$(head -n 1 "$tmp/sv.out" | cut -c1-12)
+  if [ "$status" -ne 0 ] || [ -s "$tmp/sv.err" ] || [ "$sv_line" != "HTTP/1.1 $sv_code" ]; then
+    echo "FAIL serve stdio $sv_name: rc=$status line=$sv_line err=$(head -n 1 "$tmp/sv.err")"
+    fail=$((fail + 1))
+  else
+    case "$sv_name" in
+      row-402-check-laws)
+        if ! rg -q -F 'PAYMENT-REQUIRED: ' "$tmp/sv.out" || ! rg -q -F '"amount":"10000"' "$tmp/sv.out"; then
+          echo "FAIL serve stdio $sv_name: missing PAYMENT-REQUIRED or price 10000"
+          fail=$((fail + 1))
+        fi
+        ;;
+      row-402-replay-apply)
+        if ! rg -q -F 'PAYMENT-REQUIRED: ' "$tmp/sv.out" || ! rg -q -F '"amount":"50000"' "$tmp/sv.out"; then
+          echo "FAIL serve stdio $sv_name: missing PAYMENT-REQUIRED or price 50000"
+          fail=$((fail + 1))
+        fi
+        ;;
+      row-402-xpayment)
+        if ! rg -q -F 'PAYMENT-REQUIRED: ' "$tmp/sv.out" || ! rg -q -F 'X-PAYMENT is not supported' "$tmp/sv.out"; then
+          echo "FAIL serve stdio $sv_name: missing X-PAYMENT v1 refusal"
+          fail=$((fail + 1))
+        fi
+        ;;
+      row-503-verify-txn-nodb)
+        if ! rg -q -F 'verify-txn requires --db PATH' "$tmp/sv.out"; then
+          echo "FAIL serve stdio $sv_name: missing --db refusal message"
+          fail=$((fail + 1))
+        fi
+        ;;
+    esac
+    serve_rows=$((serve_rows + 1))
+  fi
+done
+
+# --db enables /v1/verify-txn 402 offer in --stdio (never pays, DB unchanged).
+status=0
+build/langc --db "$tmp/s10-mcp.db" serve --stdio --config docs/serve.example.json \
+  <test/serve/row-503-verify-txn-nodb.in >"$tmp/sv.out" 2>"$tmp/sv.err" || status=$?
+sv_line=$(head -n 1 "$tmp/sv.out" | cut -c1-12)
+if [ "$status" -ne 0 ] || [ -s "$tmp/sv.err" ] || [ "$sv_line" != "HTTP/1.1 402" ] ||
+   ! rg -q -F 'PAYMENT-REQUIRED: ' "$tmp/sv.out" || ! rg -q -F '"amount":"20000"' "$tmp/sv.out"; then
+  echo "FAIL serve stdio verify-txn-db-402: rc=$status line=$sv_line"
+  fail=$((fail + 1))
+else
+  serve_rows=$((serve_rows + 1))
+fi
+
+# Reversed flag order and --log append in --stdio.
+rm -f "$tmp/s12-stdio.log"
+status=0
+build/langc serve --config docs/serve.example.json --stdio --log "$tmp/s12-stdio.log" \
+  <test/serve/row-200-server.in >"$tmp/sv.out" 2>"$tmp/sv.err" || status=$?
+st2=0
+build/langc serve --stdio --log "$tmp/s12-stdio.log" --config docs/serve.example.json \
+  <test/serve/row-402-check-laws.in >"$tmp/sv2.out" 2>"$tmp/sv2.err" || st2=$?
+printf '%s\n%s\n' \
+  '{"route":"/server.json","status":200,"settled":false}' \
+  '{"route":"/v1/check-laws","status":402,"settled":false}' >"$tmp/s12-stdio.want"
+if [ "$status" -ne 0 ] || [ "$st2" -ne 0 ] || [ -s "$tmp/sv.err" ] || [ -s "$tmp/sv2.err" ] ||
+   ! cmp -s "$tmp/s12-stdio.want" "$tmp/s12-stdio.log"; then
+  echo "FAIL serve stdio flag-order/log: rc=$status/$st2"
+  fail=$((fail + 1))
+else
+  serve_rows=$((serve_rows + 1))
+fi
+
+# Serve CLI usage and config refusals (exit 2, empty stdout).
+serve_cli=0
+serve_refuse() {
+  _sr_label="$1"
+  _sr_code="$2"
+  shift 2
+  status=0
+  "$@" </dev/null >"$tmp/sr.out" 2>"$tmp/sr.err" || status=$?
+  first=$(head -n 1 "$tmp/sr.err")
+  case "$status:$first" in
+    "2:langc: $_sr_code: "*)
+      if [ -s "$tmp/sr.out" ]; then
+        echo "FAIL serve cli $_sr_label: non-empty stdout"
+        fail=$((fail + 1))
+      fi
+      ;;
+    *)
+      echo "FAIL serve cli $_sr_label: rc=$status err=$first"
+      fail=$((fail + 1))
+      ;;
+  esac
+  serve_cli=$((serve_cli + 1))
+}
+printf '%s\n' '{"network":"eip155:84532","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","payTo":"0x000000000000000000000000000000000000dEaD","prices":{"/v1/verify-txn":"20000","/v1/check-laws":"10000","/v1/replay-apply":"50000"},"facilitatorUrl":"http://example.invalid:4021"}' >"$tmp/s12-bad-cfg.json"
+serve_refuse no-args USAGE build/langc serve
+serve_refuse no-cfg USAGE build/langc serve --stdio
+serve_refuse no-mode USAGE build/langc serve --config docs/serve.example.json
+serve_refuse both-modes USAGE build/langc serve --stdio --port 8402 --config docs/serve.example.json
+serve_refuse port-zero USAGE build/langc serve --port 0 --config docs/serve.example.json
+serve_refuse port-lead-zero USAGE build/langc serve --port 08402 --config docs/serve.example.json
+serve_refuse port-high USAGE build/langc serve --port 65536 --config docs/serve.example.json
+serve_refuse dup-stdio USAGE build/langc serve --stdio --stdio --config docs/serve.example.json
+serve_refuse extra-arg USAGE build/langc serve --stdio --config docs/serve.example.json extra
+serve_refuse missing-cfg IO build/langc serve --stdio --config "$tmp/s12-missing.json"
+serve_refuse non-loopback-fac USAGE build/langc serve --stdio --config "$tmp/s12-bad-cfg.json"
+echo "serve stdio: $serve_rows rows checked; cli refusals: $serve_cli checked"
+
+status=0
+serve_pay_out=$(build/servetool "$tmp/s12-pay.log" "$tmp" 2>&1) || status=$?
+if [ "$status" -ne 0 ] || ! printf '%s\n' "$serve_pay_out" | rg -q '^serve pay: [0-9]+ rows checked$'; then
+  echo "FAIL servetool: rc=$status out=$serve_pay_out"
+  fail=$((fail + 1))
+else
+  echo "$serve_pay_out"
+fi
+
+status=0
+disc_out=$(build/disctool "$tmp" 2>&1) || status=$?
+if [ "$status" -ne 0 ] || [ "$disc_out" != "discovery: 5 files checked, 4 served routes matched, 0 failed" ]; then
+  echo "FAIL disctool: rc=$status out=$disc_out"
+  fail=$((fail + 1))
+else
+  echo "$disc_out"
+fi
+
 rm -rf "$tmp"
 
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

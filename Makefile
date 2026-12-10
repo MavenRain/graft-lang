@@ -13,12 +13,13 @@ MODEL_SRC = src/model/model.c src/model/http.c src/model/embed.c src/model/apply
 MODEL_OBJ = build/model/model.o build/model/http.o build/model/embed.o build/model/apply.o build/model/bind.o build/model/rewrite.o
 TARGET = src/wasm.c src/esm.c src/riscv.c src/evm.c
 AGENT = src/fmt.c src/check_json.c src/jsonin.c src/mcp.c
-SRC = src/main.c $(BASE) $(FRONT) $(TARGET) $(AGENT)
+SERVE = src/serve.c src/serve_cfg.c src/serve_net.c src/base64.c src/rvexec.c
+SRC = src/main.c $(BASE) $(FRONT) $(TARGET) $(AGENT) $(SERVE)
 FRONT_TOOL = test/fronttool.c $(BASE) $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(BASE) $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
 ESM_TOOL = test/esmtool.c
-RV_TOOL = test/rvtool.c $(BASE)
+RV_TOOL = test/rvtool.c src/rvexec.c $(BASE)
 RVCHECK_TOOL = test/rvchecktool.c src/riscv.c
 EVM_TOOL = test/evmtool.c src/evm.c $(BASE) $(DB_SRC) $(filter-out src/front/lower.c,$(FRONT))
 STORE_TOOL = test/storetool.c $(BASE) $(DB_SRC) $(filter-out src/front/lower.c,$(FRONT))
@@ -27,6 +28,9 @@ FMT_TOOL = test/fmttool.c src/fmt.c src/check_json.c $(BASE) $(filter-out src/fr
 MCP_TOOL = test/mcptool.c src/jsonin.c src/front/base.c
 SKILL_TOOL = test/skilltool.c
 TOK_TOOL = test/tokcount.c
+SERVE_SRC = $(filter-out src/main.c,$(SRC))
+SERVE_TOOL = test/servetool.c $(SERVE_SRC)
+DISC_TOOL = test/disctool.c $(SERVE_SRC)
 CHECKER_TOOL = src/db/checkerhashtool.c $(BASE)
 CHECKER_FILES = domain/domain.lang src/db/tree.c src/db/tree.h $(filter-out src/front/lower.c src/front/lower.h,$(wildcard src/front/*.c src/front/*.h))
 HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h src/model/*.h)
@@ -34,11 +38,17 @@ HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h src/model/*.h
 .PHONY: build check check-clang clean probe-sqlite
 .DELETE_ON_ERROR:
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/skilltool build/tokcount build/checker_hash.h
+build: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/skilltool build/tokcount build/servetool build/disctool build/checker_hash.h
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
 	$(TCC) -run gen/embed.c domain/domain.lang build/domain.c
+
+ASSETS = llms.txt docs/openapi.yaml .well-known/ai-donate.json server.json
+
+build/assets.c: $(ASSETS) gen/assets.c
+	mkdir -p build
+	$(TCC) -run gen/assets.c build/assets.c asset_llms llms.txt asset_openapi docs/openapi.yaml asset_donate .well-known/ai-donate.json asset_server server.json
 
 build/checkerhashtool: $(CHECKER_TOOL) $(HEADERS)
 	mkdir -p build
@@ -55,8 +65,8 @@ build/model/%.o: src/model/%.c $(HEADERS) vendor/sqlite/sqlite3.h
 	mkdir -p build/model
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -c -o $@ $<
 
-build/langc: $(SRC) $(HEADERS) build/domain.c build/checker_hash.h $(DB_OBJ) $(MODEL_OBJ) build/probe/sqlite3.o
-	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/langc $(SRC) $(DB_OBJ) $(MODEL_OBJ) build/domain.c build/probe/sqlite3.o
+build/langc: $(SRC) $(HEADERS) build/domain.c build/assets.c build/checker_hash.h $(DB_OBJ) $(MODEL_OBJ) build/probe/sqlite3.o
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/langc $(SRC) $(DB_OBJ) $(MODEL_OBJ) build/domain.c build/assets.c build/probe/sqlite3.o
 
 build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
@@ -110,6 +120,14 @@ build/tokcount: $(TOK_TOOL)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/tokcount $(TOK_TOOL)
 
+build/servetool: $(SERVE_TOOL) $(HEADERS) build/domain.c build/assets.c build/checker_hash.h $(DB_OBJ) $(MODEL_OBJ) build/probe/sqlite3.o
+	mkdir -p build
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/servetool $(SERVE_TOOL) $(DB_OBJ) $(MODEL_OBJ) build/domain.c build/assets.c build/probe/sqlite3.o
+
+build/disctool: $(DISC_TOOL) $(HEADERS) build/domain.c build/assets.c build/checker_hash.h $(DB_OBJ) $(MODEL_OBJ) build/probe/sqlite3.o
+	mkdir -p build
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/disctool $(DISC_TOOL) $(DB_OBJ) $(MODEL_OBJ) build/domain.c build/assets.c build/probe/sqlite3.o
+
 # The SQLite amalgamation probe of slice S1. PIN gives the SQLite version.
 SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
 
@@ -128,8 +146,8 @@ probe-sqlite: build/probe/sqlite-probe
 	[ "$$status" -eq 0 ] || exit "$$status"; \
 	case "$$out" in "PROBE OK "*" foreign_keys 1") ;; *) exit 1 ;; esac
 
-check-clang: build/domain.c build/checker_hash.h
-	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(SRC) $(DB_SRC) $(MODEL_SRC) build/domain.c
+check-clang: build/domain.c build/assets.c build/checker_hash.h
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(SRC) $(DB_SRC) $(MODEL_SRC) build/domain.c build/assets.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
@@ -143,10 +161,12 @@ check-clang: build/domain.c build/checker_hash.h
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SKILL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(TOK_TOOL)
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(SERVE_TOOL) $(DB_SRC) $(MODEL_SRC) build/domain.c build/assets.c
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(DISC_TOOL) $(DB_SRC) $(MODEL_SRC) build/domain.c build/assets.c
 	$(CC) $(CLANG_FLAGS) $(CHECKER_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/skilltool build/tokcount build/probe/sqlite-probe check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/fmttool build/mcptool build/skilltool build/tokcount build/servetool build/disctool build/probe/sqlite-probe check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

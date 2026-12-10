@@ -666,6 +666,24 @@ O20 records the host CLI gap found by the probe.
   or `rustc` in `test/gate.sh`; `CHECKER_FILES` and `CHECKER_HASH` untouched).
   RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 9 and 11).
   Implemented in S11.
+- O28 (`Q-S12-1` to `Q-S12-4`). S12 M3 discovery and x402 v2 payment manifests
+  (`langc [--kit] [--db DB] serve (--stdio | --port N) --config FILE [--log
+  FILE]` in `src/serve*.{c,h}`, `src/base64.{c,h}`, `src/assets.h`,
+  `gen/assets.c`, and `src/rvexec.{c,h}` moved from `test/rvtool.c`; 4 free
+  build-time-embedded GET routes `/llms.txt`, `/openapi.yaml`,
+  `/.well-known/ai-donate.json`, `/server.json` and 3 paid POST routes
+  `/v1/verify-txn` dry run via `TxnApplyRequest.dry_run` returning 503 before
+  402 when `--db` is absent, `/v1/check-laws` via `check_json_run`, and
+  `/v1/replay-apply` deterministic SP1 RV64IM ELF64 re-execution check, not a
+  cryptographic proof; x402 v2 `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` /
+  `PAYMENT-RESPONSE`, v1 `X-PAYMENT` refused, loopback facilitator through
+  `NetOps` of `src/model/http.c`, `--stdio` never pays; `server.json`,
+  `docs/openapi.yaml`, `docs/SERVE.md`, `docs/serve.example.json`, `llms.txt`,
+  `.well-known/ai-donate.json`, `funding.json`, no repo `.github/FUNDING.yml`,
+  version `0.12.0` across manifests and MCP `serverInfo`; `build/servetool`
+  and `build/disctool` with S12 R1 static scans; `CHECKER_FILES` and
+  `CHECKER_HASH` untouched). RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md`
+  sections 1, 9 and 11). Implemented in S12.
 
 ## 10. Milestones
 
@@ -674,23 +692,22 @@ O20 records the host CLI gap found by the probe.
 | M0 | S0 seed; S1 rulings, host probe (`probe/CAPABILITY.md`), SQLite probe, S1 domain baseline, filled `SPEC.md`; S2 Cubical TT kernel port, R1 no-trap checker (removing T-1 to T-10) and cubical domain baseline |
 | M1 | S3 SQLite codebase DB (`graft.db`) and atomic transactions; S4 base signature without models; S5 host models (CodeRankEmbed Q8_0, FastApply-1.5B Q8_0, Ollama HTTP shims); S6 `rewrite` transactions and laws L1 to L5 |
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
-| M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
+| M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests (`langc serve`, `server.json`, `docs/openapi.yaml`, `llms.txt`, `.well-known/ai-donate.json`, `funding.json`); S13 close and full gate audit |
 
-Status (M3 S11 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+Status (M3 S12 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
 `fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`), M2
-(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) and M3 S10 (`8345e39`) are
-complete; M3 S11 is staged. S11 adds the M3 documentation and offline token
-comparison under rulings `Q-S11-1` to `Q-S11-4` (all (a)), keeping
-`CHECKER_FILES` and `CHECKER_HASH` untouched: `SKILL.md` with 5 graded
-guest-mode examples (`examples/skill/g1.lang` to `g5.lang`) and C99
-`test/skilltool.c` (`build/skilltool`), final `AGENTS.md` and final
-`README.md` when-to decision table, and `docs/TOKENS.md` with C99
-`test/tokcount.c` (`build/tokcount`) and 10 static baselines
-(`test/baseline/g1..g5.{py,rs}`), gated across 16 TinyCC + Clang targets, 5
-graded `SKILL.md` examples (`check` + `fmt --check`), 31 replayed command
-blocks, 4 verified G5 build targets (`--wasm`, `--esm`, `--riscv`, `--evm`),
-15 counted token-comparison files with byte-exact table reproduction, and R1
-static scans over `test/skilltool.c` and `test/tokcount.c`. Slice S12
-(discovery and x402 payment manifests: `server.json`, `docs/openapi.yaml`,
-`langc serve` with 402 pricing, `.github/FUNDING.yml`, `funding.json`,
-`llms.txt`, `.well-known/ai-donate.json`) comes next.
+(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) and M3 S10 (`8345e39`) and S11
+(`4e0fb59`) are complete; M3 S12 is staged. S12 adds the native HTTP/1.1 +
+x402 v2 server `langc serve` and machine-readable discovery and funding
+manifests under rulings `Q-S12-1` to `Q-S12-4` (all (a)), keeping
+`CHECKER_FILES` and `CHECKER_HASH` untouched: `src/serve.{c,h}`,
+`src/serve_cfg.{c,h}`, `src/serve_net.{c,h}`, `src/base64.{c,h}`,
+`src/rvexec.{c,h}`, `src/assets.h`, `gen/assets.c`, `TxnApplyRequest.dry_run`,
+`server.json`, `docs/openapi.yaml`, `docs/SERVE.md`, `docs/serve.example.json`,
+`llms.txt`, `.well-known/ai-donate.json`, `funding.json` (no repo
+`.github/FUNDING.yml`), version `0.12.0` aligned across manifests and MCP
+`serverInfo`, and C99 `test/servetool.c` (`build/servetool`) plus
+`test/disctool.c` (`build/disctool`), gated across 18 TinyCC + Clang targets,
+22 `--stdio` serve rows, 11 serve CLI refusals, 53 `servetool` paid/socketpair/
+NetOps rows, 5 discovery files and 4 served routes in `disctool`, and S12 R1
+static scans. Slice S13 (close and full gate audit) comes next.

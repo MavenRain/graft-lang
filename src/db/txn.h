@@ -80,6 +80,7 @@ typedef struct {
   size_t txn_len;
   CheckMode mode;                    /* CHECK_GUEST or CHECK_KIT */
   const unsigned char *checker_hash; /* CHECKER_HASH (32 bytes) */
+  int dry_run;                       /* nonzero: verify claims, print counts, ROLLBACK */
   /* Optional hook invoked right before store_rewrite (for TOCTOU testing). */
   int (*before_commit)(void *ctx, sqlite3 *db);
   void *before_commit_ctx;

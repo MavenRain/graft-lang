@@ -1,0 +1,81 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "other",
+    "role": "other",
+    "name": "Example Entity (placeholder, not a real recipient)",
+    "email": "",
+    "description": "Placeholder entity record for graft-lang. No address or payment channel is real. Replace each value before a live deployment.",
+    "webpageUrl": {
+      "url": "https://example.invalid/contact"
+    }
+  },
+  "projects": [
+    {
+      "guid": "graft-lang",
+      "name": "graft-lang",
+      "description": "No-trap language for codebase rewriting with checked rewrite transactions, a SQLite store, and Wasm, ES module, RISC-V zkVM and EVM outputs.",
+      "webpageUrl": {
+        "url": "https://github.com/MavenRain/graft-lang"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/MavenRain/graft-lang"
+      },
+      "licenses": [
+        "spdx:MIT",
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "dsl",
+        "rewriting",
+        "mcp",
+        "x402",
+        "riscv",
+        "c99"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/MavenRain",
+        "description": "Human sponsorship channel on GitHub Sponsors."
+      },
+      {
+        "guid": "x402-placeholder",
+        "type": "other",
+        "address": "https://example.invalid",
+        "description": "Placeholder x402 v2 channel on Base Sepolia (eip155:84532). This channel is not real. Do not send funds."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "general-sponsorship",
+        "status": "active",
+        "name": "General Sponsorship",
+        "description": "Support graft-lang maintenance through GitHub Sponsors.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "other",
+        "channels": [
+          "github-sponsors"
+        ]
+      },
+      {
+        "guid": "x402-pay-per-call",
+        "status": "inactive",
+        "name": "x402 Pay-Per-Call (placeholder)",
+        "description": "Placeholder x402 v2 pay-per-call rates: $0.02 for verify-txn, $0.01 for check-laws, and $0.05 for replay-apply. These values are not real. Do not send funds.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "other",
+        "channels": [
+          "x402-placeholder"
+        ]
+      }
+    ]
+  }
+}

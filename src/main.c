@@ -28,9 +28,11 @@
 #include "model/apply.h"
 #include "model/bind.h"
 #include "model/embed.h"
+#include "model/http.h"
 #include "model/model.h"
 #include "model/rewrite.h"
 #include "riscv.h"
+#include "serve.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -50,6 +52,7 @@ typedef enum {
   CMD_APPLY_TXN,
   CMD_FMT,
   CMD_MCP,
+  CMD_SERVE,
 } Command;
 
 /* S7/S8 build targets (Q-S7-1 (a), Q-S8-1 (a)). BUILD_WASM is 0, so the memset
@@ -98,6 +101,11 @@ typedef struct {
   /* S10 agent CLI flags (Q-S10-1 (a), Q-S10-2 (a)). */
   int fmt_check;
   int json;
+  /* S12 HTTP/x402 serve flags (Q-S12-1 (a)). */
+  const char *serve_config;
+  int serve_has_port;
+  unsigned short serve_port;
+  const char *serve_log;
 } Options;
 
 static const struct {
@@ -118,12 +126,14 @@ static const struct {
   {"apply-txn", CMD_APPLY_TXN},
   {"fmt", CMD_FMT},
   {"mcp", CMD_MCP},
+  {"serve", CMD_SERVE},
 };
 
 static int usage(FILE *err) {
   fputs("usage: langc [--kit] check [--json] PROG\n"
         "       langc [--kit] fmt [--check] PROG\n"
         "       langc [--kit] [--db DB] mcp\n"
+        "       langc [--kit] [--db DB] serve (--stdio | --port N) --config FILE [--log FILE]\n"
         "       langc [--kit] eval [--db DB [--embed-model ID] [--embed-template PATH]] PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
@@ -136,7 +146,7 @@ static int usage(FILE *err) {
         "       langc [--kit] rewrite DB FILE --query NAME --k N [--apply-url URL] [--apply-model ID] [--apply-template PATH] [--embed-url URL] [--embed-model ID] [--embed-template PATH] [--txn OUT]\n"
         "       langc [--kit] apply-txn DB TXN\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n"
-        "--db: the codebase database for mcp (default graft.db)\n", err);
+        "--db: the codebase database for mcp (default graft.db) or serve (/v1/verify-txn)\n", err);
   return 2;
 }
 
@@ -314,6 +324,61 @@ static int parse_rewrite_options(int argc, char **argv, Options *opt, Diag *diag
   return 1;
 }
 
+static const char SERVE_USAGE_MSG[] =
+  "serve takes --stdio or --port N, --config FILE and optional --log FILE";
+
+static int parse_serve_port(const char *s, unsigned short *out) {
+  unsigned long port = 0u;
+  size_t i;
+  if (s == NULL || s[0] < '1' || s[0] > '9') return 0;
+  for (i = 0u; s[i] != '\0'; i++) {
+    if (i >= 5u || s[i] < '0' || s[i] > '9') return 0;
+    port = port * 10u + (unsigned long)(s[i] - '0');
+  }
+  if (port == 0u || port > 65535u) return 0;
+  *out = (unsigned short)port;
+  return 1;
+}
+
+static int parse_serve_flag(int argc, char **argv, int *idx, int *stdio, Options *opt) {
+  const char *arg = argv[*idx];
+  int has_next = *idx + 1 < argc;
+  if (strcmp(arg, "--stdio") == 0 && !*stdio) {
+    *stdio = 1;
+    return 1;
+  }
+  if (strcmp(arg, "--port") == 0 && !opt->serve_has_port && has_next &&
+      parse_serve_port(argv[*idx + 1], &opt->serve_port)) {
+    opt->serve_has_port = 1;
+    (*idx)++;
+    return 1;
+  }
+  if (strcmp(arg, "--config") == 0 && opt->serve_config == NULL && has_next &&
+      argv[*idx + 1][0] != '\0') {
+    opt->serve_config = argv[++(*idx)];
+    return 1;
+  }
+  if (strcmp(arg, "--log") == 0 && opt->serve_log == NULL && has_next &&
+      argv[*idx + 1][0] != '\0') {
+    opt->serve_log = argv[++(*idx)];
+    return 1;
+  }
+  return 0;
+}
+
+static int parse_serve_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int stdio = 0;
+  for (int i = 2; i < argc; i++) {
+    if (!parse_serve_flag(argc, argv, &i, &stdio, opt)) {
+      return diag_fail(diag, "USAGE", NULL, "%s", SERVE_USAGE_MSG);
+    }
+  }
+  if (stdio == opt->serve_has_port || opt->serve_config == NULL) {
+    return diag_fail(diag, "USAGE", NULL, "%s", SERVE_USAGE_MSG);
+  }
+  return 1;
+}
+
 static int is_prefix_flag(const char *arg) {
   return strcmp(arg, "--kit") == 0 || strcmp(arg, "--db") == 0;
 }
@@ -348,8 +413,11 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
   if (argc < 2 || !find_command(argv[1], &opt->command)) {
     return diag_fail(diag, "USAGE", NULL, "expected a command and arguments");
   }
-  if (has_db && opt->command != CMD_MCP) {
-    return diag_fail(diag, "USAGE", NULL, "prefix --db is valid only with mcp");
+  if (has_db && opt->command != CMD_MCP && opt->command != CMD_SERVE) {
+    return diag_fail(diag, "USAGE", NULL, "prefix --db is valid only with mcp or serve");
+  }
+  if (opt->command == CMD_SERVE) {
+    return parse_serve_options(argc, argv, opt, diag);
   }
   if (opt->command != CMD_MCP && argc < 3) {
     return diag_fail(diag, "USAGE", NULL, "expected a command and arguments");
@@ -365,6 +433,8 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
   switch (opt->command) {
     case CMD_MCP:
       return argc == 2 ? 1 : diag_fail(diag, "USAGE", NULL, "mcp takes no positional arguments");
+    case CMD_SERVE:
+      return parse_serve_options(argc, argv, opt, diag);
     case CMD_FMT:
       if (strcmp(argv[2], "--check") == 0) {
         for (int i = 3; i < argc; i++) {
@@ -931,6 +1001,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_APPLY_TXN:
     case CMD_FMT:
     case CMD_MCP:
+    case CMD_SERVE:
       break;
   }
   switch (opt->target) {
@@ -977,6 +1048,34 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       cfg.mode = opt->mode;
       signal(SIGPIPE, SIG_IGN);
       return mcp_serve(&cfg, stdin, stdout);
+    }
+    case CMD_SERVE: {
+      ServeConfig scfg;
+      ServeIo sio;
+      NetOps libc_ops;
+      int rc;
+      signal(SIGPIPE, SIG_IGN);
+      if (!serve_config_load(arena, opt->serve_config, &scfg, diag)) return 2;
+      if (!serve_check_offers(&scfg, diag)) return 2;
+      memset(&sio, 0, sizeof sio);
+      if (opt->serve_has_port) {
+        libc_ops = net_ops_libc();
+        sio.fac_ops = &libc_ops;
+      }
+      sio.client_deadline_ms = SERVE_CLIENT_DEADLINE_MS;
+      sio.fac_deadline_ms = SERVE_FAC_DEADLINE_MS;
+      sio.db_path = opt->db_path;
+      sio.default_mode = opt->mode;
+      sio.log = opt->serve_log != NULL ? fopen(opt->serve_log, "a") : NULL;
+      if (opt->serve_log != NULL && sio.log == NULL) {
+        return diag_fail(diag, "IO", NULL, "cannot open %s", opt->serve_log) + 2;
+      }
+      rc = opt->serve_has_port ? serve_listen(opt->serve_port, &scfg, &sio, diag)
+                               : serve_stdio(stdin, stdout, &scfg, &sio, diag);
+      if (sio.log != NULL && fclose(sio.log) != 0 && rc == 0) {
+        return diag_fail(diag, "IO", NULL, "cannot close %s", opt->serve_log) + 2;
+      }
+      return rc;
     }
     case CMD_FMT: {
       FmtBuf out;
@@ -1043,6 +1142,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_APPLY_TXN:
     case CMD_FMT:
     case CMD_MCP:
+    case CMD_SERVE:
       break;
   }
   return run_target(opt, &machine, diag);

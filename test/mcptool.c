@@ -508,7 +508,7 @@ static int run_serve(char *langc, char *db_path, char *missing_db) {
                  && jsonin_get(tools, "listChanged") != NULL
                  && jsonin_get(tools, "listChanged")->kind == JSON_FALSE
                  && val_str_eq(jsonin_get(info, "name"), "graft-langc")
-                 && val_str_eq(jsonin_get(info, "version"), "s10"),
+                 && val_str_eq(jsonin_get(info, "version"), "0.12.0"),
                  VERS[i].label);
     }
   }

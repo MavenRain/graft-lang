@@ -1,0 +1,3 @@
+GET /llms.txt HTTP/2.0
+Host: localhost
+

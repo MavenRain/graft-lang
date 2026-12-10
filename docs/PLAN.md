@@ -358,6 +358,65 @@ and ruled Q-S11-1 to Q-S11-4 on 2026-12-10 (S11 STEP 1, one dialog).
   programs (`examples/skill/g1.lang` to `g5.lang`) verbatim as the comparison
   tasks for `docs/TOKENS.md`.
 
+### The S12 rulings
+
+The USER accepted S11 commit `4e0fb59` (tree `8b242cb2`) as the S12 baseline,
+and ruled Q-S12-1 to Q-S12-4 on 2026-12-10 (S12 STEP 1, one dialog).
+
+- Q-S12-1 (a). `langc serve` CLI, transport and x402 v2 wire format. `langc
+  [--kit] [--db PATH] serve (--stdio | --port N) --config FILE [--log FILE]`.
+  Flags appear in any order with no repeats and no extra arguments; `N` is `1`
+  to `65535` with no leading zero; usage errors exit `2` with empty stdout.
+  `--stdio` reads one HTTP/1.1 or HTTP/1.0 request on stdin, writes one
+  response, exits `0`, opens no socket, and never calls a facilitator (paid
+  routes never pay and always fail closed with `402`). `--port` binds
+  `127.0.0.1` only, one connection at a time, `Connection: close`, `SIGPIPE`
+  ignored. `--log` appends one JSONL line per request
+  `{"route":..,"status":..,"settled":..}`. Unpaid or invalid payments return
+  `HTTP/1.1 402 Payment Required` with `PAYMENT-REQUIRED` = strict RFC 4648
+  base64 of the identical JSON body (`x402Version` 2, `error`, `resource`,
+  `accepts` scheme `"exact"`, `maxTimeoutSeconds` 60, integer atomic USDC
+  prices). Client `PAYMENT-SIGNATURE` passes local base64, JSON, version,
+  `accepted` equality and `payload` checks; loopback plain-HTTP
+  `facilitatorUrl` runs `/verify` -> backend -> `/settle` through the `NetOps`
+  seam of `src/model/http.c`, returning `PAYMENT-RESPONSE` = base64 of the
+  `/settle` body. x402 v1 `X-PAYMENT` is refused with `402`.
+- Q-S12-2 (a). Route roster and backends. Three paid `POST` routes:
+  `/v1/verify-txn` (20000 = $0.02 USDC; raw `graft-lang/txn/v1` up to 4 MiB,
+  optional `?kit`, dry-run via `TxnApplyRequest.dry_run` ->
+  `StoreRewriteOpts.dry_run` rolling back without mutating `--db`; default:
+  without `--db`, answers `503` before any `402` or payment),
+  `/v1/check-laws` (10000 = $0.01 USDC; `check_json_run` returning
+  `graft-check-v1` for ok and refused), and `/v1/replay-apply` (50000 = $0.05
+  USDC; builds SP1 RV64IM ELF64 via `riscv_write` into a C99 `tmpfile()`,
+  re-executes up to 256 calls in `src/rvexec.{c,h}` moved from `test/rvtool.c`,
+  returns `elfSha256`, `words`, `entries` and `results`; documented as a
+  deterministic re-execution check, not a cryptographic proof; note: the
+  Q-S12-2 question text said RV32IM in error, while the SP1 target is RV64IM
+  ELF64). Four free `GET` routes serving build-time-embedded repository bytes:
+  `/llms.txt`, `/openapi.yaml`, `/.well-known/ai-donate.json`, `/server.json`.
+- Q-S12-3 (a). Discovery and funding file set, placeholders and version. Ship
+  `server.json` (MCP `2025-12-11` schema, `io.github.MavenRain/graft-lang`),
+  `docs/openapi.yaml` (OpenAPI `3.1.0` JSON form), `docs/SERVE.md`,
+  `docs/serve.example.json`, `llms.txt`, `.well-known/ai-donate.json`, and
+  `funding.json` (v1.1.1; real GitHub Sponsors link plus inactive x402
+  placeholder channel). Keep `.github/FUNDING.yml` absent (account-wide
+  `MavenRain/.github` covers it). Use Base Sepolia test placeholders
+  (`eip155:84532`, `0x036CbD53842c5426634e7929541eC2318f3dCF7e`,
+  `0x000000000000000000000000000000000000dEaD`, `"Example Entity (placeholder,
+  not a real recipient)"`, `https://example.invalid/contact`). Version
+  `"0.12.0"` everywhere; bump MCP `serverInfo.version` from `"s10"` to
+  `"0.12.0"`.
+- Q-S12-4 (a). S12 harnesses and gate rows. Add independent C99
+  `build/servetool` (`test/servetool.c`: AF_UNIX `socketpair` transport, 402
+  offers, paid flow with a fake facilitator injected via `NetOps`, malformed
+  request/config refusals, limits, `--log`) and `build/disctool`
+  (`test/disctool.c`: version/route/price agreement across manifests and
+  `docs/serve.example.json`, `llms.txt` link resolution, `.github/FUNDING.yml`
+  absence, served-byte equality via `serve_stdio`). Add `--stdio` fixture rows
+  under `test/serve/` and an S12 R1 static scan block in `test/gate.sh`; keep
+  `CHECKER_FILES` and `CHECKER_HASH` untouched.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -598,7 +657,8 @@ Lean 4 export.
 Slice S10 implements the first three M3 agent CLI deliverables (`Q-S10-1` to
 `Q-S10-4` all (a)); slice S11 implements `SKILL.md`, final `AGENTS.md`, final
 `README.md` when-to table, and `docs/TOKENS.md` (`Q-S11-1` to `Q-S11-4` all
-(a)); slice S12 completes discovery and x402 payment manifests.
+(a)); slice S12 implements discovery and x402 payment manifests (`Q-S12-1` to
+`Q-S12-4` all (a)).
 
 | Item | Place |
 |---|---|
@@ -606,13 +666,13 @@ Slice S10 implements the first three M3 agent CLI deliverables (`Q-S10-1` to
 | `langc check --json` with fix hints and counts (parsed, typed, laws discharged) | `src/check_json.{h,c}`, `src/main.c`, `docs/CHECK-JSON.md` (S10); `graft-check-v1` schema with `line`/`col` and 56-code sorted hint table, `CHECKER_HASH` untouched |
 | Database queries for agents (`callers`, `dependents`, `type`, `find-by-signature`, `name`, `hash`, `refs`, `history`) | `langc query` (S3), also exposed read-only in `langc mcp` (S10) |
 | `SKILL.md` with 3 to 5 graded examples | `SKILL.md`, `examples/skill/g1.lang` to `g5.lang`, `test/skilltool.c` (`build/skilltool`) (S11); front matter, verbatim blocks, `check` + `fmt --check`, all `$ build/langc ...` commands replayed, 4 targets verified |
-| `langc mcp`, an MCP server in C | `src/jsonin.{h,c}`, `src/mcp.{h,c}` (S10); read-only stdio NDJSON JSON-RPC 2.0, `langc [--kit] [--db DB] mcp`, 7 read-only tools |
-| `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (final M3 versions in S11; full S1 to S10 CLI + MCP reference, funding pointer per `Q-S1-9 (a)`, concrete decision table vs Python and Rust) |
+| `langc mcp`, an MCP server in C | `src/jsonin.{h,c}`, `src/mcp.{h,c}` (S10, version `0.12.0` in S12); read-only stdio NDJSON JSON-RPC 2.0, `langc [--kit] [--db DB] mcp`, 7 read-only tools |
+| `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (final M3 versions in S11, updated for `langc serve` and discovery files in S12) |
 | Token-count comparison against Python and Rust | `docs/TOKENS.md`, `test/tokcount.c` (`build/tokcount`), `test/baseline/g1..g5.{py,rs}` (S11); offline lexical and `ceil(bytes / 4)` counts reproduced byte for byte in `test/gate.sh` without calling `python3` or `rustc` |
-| MCP registry entry, OpenAPI description, price in the 402 response | `server.json`, `docs/openapi.yaml` |
-| Paid verification tools ($0.01 to $0.20 per call): verify a rewrite transaction, check boundary laws, verify a zkVM apply proof | x402 endpoint (Q-S1-9) |
-| `FUNDING.yml`, `funding.json`, `llms.txt`, `.well-known/ai-donate.json` | repo root and `.github/` (Q-S1-9) |
-| AgentFund milestones, human channels | USER accounts; the repo lists them |
+| MCP registry entry, OpenAPI description, price in the 402 response | `server.json`, `docs/openapi.yaml`, `docs/SERVE.md`, `docs/serve.example.json` (S12; version `0.12.0`, 4 free GET + 3 paid POST routes, checked by `build/disctool`) |
+| Paid verification tools ($0.01 to $0.20 per call): verify a rewrite transaction, check boundary laws, replay-apply guest re-execution check | `langc serve` (`src/serve*.{c,h}`, `src/base64.{c,h}`, `src/rvexec.{c,h}`, `gen/assets.c`; S12 `Q-S12-1`, `Q-S12-2`): `/v1/verify-txn` ($0.02 dry run), `/v1/check-laws` ($0.01), `/v1/replay-apply` ($0.05 re-execution check, not a cryptographic proof); gated by `build/servetool` |
+| `funding.json`, `llms.txt`, `.well-known/ai-donate.json` (account-wide `FUNDING.yml`) | repo root and `.well-known/` (S12 `Q-S12-3 (a)`; no repo `.github/FUNDING.yml` because `MavenRain/.github/FUNDING.yml` covers it) |
+| AgentFund milestones, human channels | USER accounts; `funding.json` links GitHub Sponsors and placeholder x402 channel |
 
 ## 10. Slices (draft)
 
@@ -950,3 +1010,42 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   (section 9, benchmark task set for `docs/TOKENS.md`). (a) Reuse the five
   `SKILL.md` graded guest programs `examples/skill/g1.lang` to `g5.lang`
   verbatim. (b) Create a separate benchmark suite unrelated to `SKILL.md`.
+- Q-S12-1. RULED 2026-12-10 (USER): (a).
+  (section 9, `langc serve` CLI, x402 v2 wire format and transport). (a) `langc
+  [--kit] [--db PATH] serve (--stdio | --port N) --config FILE [--log FILE]`;
+  `--stdio` serves one request and never calls a facilitator; `--port N` binds
+  `127.0.0.1` only; `--log` appends JSONL `{"route","status","settled"}`;
+  x402 v2 `402 Payment Required` with `PAYMENT-REQUIRED` base64 header and
+  identical JSON body, `PAYMENT-SIGNATURE` pre-checks + loopback HTTP
+  facilitator `/verify` -> backend -> `/settle` via `NetOps` +
+  `PAYMENT-RESPONSE`; v1 `X-PAYMENT` refused; integer atomic USDC prices. (b)
+  Allow non-loopback facilitators or x402 v1 `X-PAYMENT`.
+- Q-S12-2. RULED 2026-12-10 (USER): (a).
+  (section 9, paid verification routes and free discovery routes). (a) Three
+  paid `POST` routes: `/v1/verify-txn` (20000 = $0.02, dry-run via
+  `TxnApplyRequest.dry_run` -> `StoreRewriteOpts.dry_run`; 503 before 402
+  without `--db`), `/v1/check-laws` (10000 = $0.01, `check_json_run`), and
+  `/v1/replay-apply` (50000 = $0.05, SP1 RV64IM ELF64 build + in-process
+  emulator moved from `test/rvtool.c` to `src/rvexec.{c,h}`, documented as a
+  re-execution check, not a cryptographic proof; note: the question text said
+  RV32IM in error); four free `GET` routes serving embedded bytes (`/llms.txt`,
+  `/openapi.yaml`, `/.well-known/ai-donate.json`, `/server.json`). (b) Expose
+  only read-only MCP tools over HTTP without `/v1/verify-txn` or
+  `/v1/replay-apply`.
+- Q-S12-3. RULED 2026-12-10 (USER): (a).
+  (section 9, discovery and funding manifests, placeholders and version). (a)
+  Ship `server.json` (`2025-12-11` schema), `docs/openapi.yaml` (`3.1.0` JSON
+  form), `llms.txt`, `.well-known/ai-donate.json`, `funding.json` (v1.1.1 with
+  real GitHub Sponsors + inactive x402 placeholder), and
+  `docs/serve.example.json`; omit repo `.github/FUNDING.yml` (account-wide
+  `MavenRain/.github` covers it); use Base Sepolia placeholder addresses and
+  version `"0.12.0"` everywhere including MCP `serverInfo`. (b) Supply live
+  mainnet addresses and facilitator now, or add a repo `.github/FUNDING.yml`.
+- Q-S12-4. RULED 2026-12-10 (USER): (a).
+  (section 9, S12 harnesses and gate integration). (a) Separate C99
+  `build/servetool` (AF_UNIX `socketpair`, 402 offers, fake facilitator via
+  `NetOps`, refusals, limits, `--log`) and `build/disctool` (manifest version,
+  route, price, link and served-byte checks), `--stdio` fixtures in
+  `test/serve/`, S12 R1 static scan block, `CHECKER_FILES` and `CHECKER_HASH`
+  untouched. (b) Combine serve and discovery checks into one harness without
+  socketpair/NetOps coverage.

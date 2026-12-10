@@ -181,7 +181,7 @@ static void mcp_handle_initialize(Arena *arena, FmtBuf *out, const JsonValue *id
   fmt_buf_puts(out, ",\"result\":{\"protocolVersion\":");
   check_json_string(out, ver);
   fmt_buf_puts(out, ",\"capabilities\":{\"tools\":{\"listChanged\":false}},"
-                    "\"serverInfo\":{\"name\":\"graft-langc\",\"version\":\"s10\"}}}");
+                    "\"serverInfo\":{\"name\":\"graft-langc\",\"version\":\"0.12.0\"}}}");
 }
 
 static void mcp_tool_check(const McpConfig *cfg, Arena *arena, const JsonValue *id,
