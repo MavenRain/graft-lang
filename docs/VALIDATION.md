@@ -3,37 +3,60 @@
 Date: 2026-12-10. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
 `1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`. Host
-executable: `build/langc` on S5 commit `9b76190` with slice S6 changes on
+executable: `build/langc` on S6 commit `012fd9c` with slice S7 changes on
 disk.
 
-The S6 clean gate passed (`graft-lang-work/s6/S6-gate.log`). The review also
-ran `make check` after adding regressions for concurrent context updates and
-vectors on rechecked laws. The gate
-builds `build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
-`build/storetool`, `build/modeltool`, `build/checkerhashtool`,
+The S7 clean gate passed (`graft-lang-work/s7/S7-gate.log`). The gate builds
+`build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
+`build/esmtool`, `build/storetool`, `build/modeltool`, `build/checkerhashtool`,
 `build/checker_hash.h` and `build/probe/sqlite-probe` with TinyCC (`-std=c99
 -Wall -Werror`), runs Clang syntax and warning checks (`-std=c99 -Wall
--Wextra -Wswitch-enum -Werror`) across all eight targets, and runs
+-Wextra -Wswitch-enum -Werror`) across all nine targets, and runs
 `test/gate.sh`, `test/review.sh`, `build/fronttool` and `build/pathtool`.
 Counts: 33 examples (0 failed), 16 parse refusals, 147 check refusals, 8
 kit-only refusals, 1 time hint, 130 evals, 1 build check, 33 IR lowerings, 6
 IR refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
-rows (including unguarded `div_u`/`rem_u` and `i64.div_s` `0x7F`), 12 spine
-evals, 36 validated and `notraptool`-clean Wasm modules, 2332 differential
-cases with 0 mismatches and 0 traps, the SQLite `3.54.1` probe
-(`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), 25 store checks
-(15 S3 checks plus host top-`k` tie-break order, S4 guest/kit `export` -> `add`
-round-trip and `checker_hash` match, S5 `src/model/` R1 static scan, S5 pinned
-template SHA-256 check, `build/modeltool` 109 checks with 0 failed, S5 CLI
-`eval --db` / `add --embed-url`, S6 `equiv` kind round-trip, S6 CLI `rewrite`
-commit + `law` checks + post-rewrite `export` -> `add` hash stability, S6
-`rewrite` refusals and `block-txlog` rollback, S6 L4 sequential vs composed
-`rewrite` `txlog` chain, and S6 `src/db/` R1 static scan), the dash scan (0
-U+2013 or U+2014 outside `design/DESIGN.md`), review regressions, domain
-regressions (`build/fronttool`) and path regressions (`build/pathtool`), with 0
-failures.
+rows (including unguarded `div_u`/`rem_u` and `i64.div_s` `0x7F`), 13 ESM bad
+rows, 12 spine evals, 36 validated and `notraptool`-clean Wasm modules (with
+explicit `--wasm` byte-identical to `-o`), 36 `esmtool`-clean and no-`throw`
+ESM modules (with Flag ABI shape verified), 2332 three-way differential cases
+(`langc eval` == Wasm == ESM) with 0 mismatches, 0 traps and 0 throws, the
+SQLite `3.54.1` probe (`user_version 1`, `tables 6`, `defs 1`, `foreign_keys
+1`), 29 store checks (15 S3 checks plus host top-`k` tie-break order, S4
+guest/kit `export` -> `add` round-trip and `checker_hash` match, S5
+`src/model/` R1 static scan, S5 pinned template SHA-256 check,
+`build/modeltool` 143 checks with 0 failed, S5 CLI `eval --db` / `add
+--embed-url`, S6 `equiv` kind round-trip, S6 CLI `rewrite` commit + `law`
+checks + post-rewrite `export` -> `add` hash stability, S6 `rewrite` refusals
+and `block-txlog` rollback, S6 L4 sequential vs composed `rewrite` `txlog`
+chain, S6 `src/db/` R1 static scan covering `src/db/txn.c`, S7 `--txn` dry-run
+emit + `apply-txn` commit matching direct `rewrite`, S7 replay stale-codebase
+and 0-repoint refusals, S7 `apply-txn` rollbacks across malformed, truncated,
+schema, checker hash, empty repoints, claim mismatch and law violation, and S7
+target backend R1 static scan over `src/wasm.c` and `src/esm.c`), the dash
+scan (0 U+2013 or U+2014 outside `design/DESIGN.md`), review regressions,
+domain regressions (`build/fronttool`) and path regressions
+(`build/pathtool`), with 0 failures.
 
-The S6 slice (`Q-S6-1` to `Q-S6-4` all (a), defaults D1 to D3, M4, M5) adds
+The S7 slice (`Q-S7-1` to `Q-S7-4` all (a), R1 / E-1, R1 / E-2, M4, M6) adds
+explicit `--wasm` and `--esm` on `langc build` (refusing `--wasm` + `--esm`,
+`--esm` + `--runtime` and `build --txn` with typed `USAGE` faults), ports and
+adapts `src/esm.{c,h}`, `test/esmtool.c`, `test/run-esm.mjs` and the 13 bad
+rows in `test/esm/bad/` from `notary-lang` (`bbb7b39`) with Wasm-parity `Flag`
+ABI (`[status, value]` BigInt arrays for Flag entries, one BigInt otherwise),
+total `nl_div` (`d === 0n ? x : x / d`) and `nl_mod`
+(`d === 0n ? 0n : x % d`), `nl_load` (`?? 0n`) and bound-checked `nl_store`,
+adds dry-run / `txn_hook` support and `STORE_KIND_TXN` (`"txn"`) to
+`src/db/store.{c,h}`, adds `src/db/txn.{c,h}` under `src/db/` implementing
+deterministic `graft-lang/txn/v1` JSON writing via `store_json*`, total
+integer-only JSON parsing, and full model-free re-derive atomic application
+(`txn_apply_run`), wires `langc [--kit] rewrite ... --txn OUT` and `langc
+[--kit] apply-txn DB TXN` in `src/main.c` and `src/model/rewrite.{c,h}`
+(keeping `CHECKER_FILES` unchanged), adds 34 C checks in `test/modeltool.c`
+(143 total checks, 0 failed), and extends `test/gate.sh` with `--wasm` parity,
+13 ESM bad rows, 36-module 3-way differential testing and store rows 26 to 29.
+
+The S6 slice (`012fd9c`, `Q-S6-1` to `Q-S6-4` all (a), defaults D1 to D3, M4, M5) adds
 `meaningCode`, `embedMeaning`, `muRange` and `rewriteMeaning` to
 `domain/domain.lang` (moving `CHECKER_HASH`, verified by gate rows 11 and 12),
 adds the guest L1 to L5 laws suite `examples/laws-s6.lang` and unproved L5

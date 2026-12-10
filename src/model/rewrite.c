@@ -11,6 +11,7 @@
 
 #include "db/export.h"
 #include "db/tree.h"
+#include "db/txn.h"
 #include "front/front.h"
 #include "front/lexer.h"
 #include "front/parser.h"
@@ -301,6 +302,7 @@ int model_rewrite_run(const NetOps *ops, const RewriteRequest *req,
   PropDef *props = NULL;
   uint32_t prop_count = 0u;
   StoreTargetSnap *targets = NULL;
+  StoreTxnDef *txn_defs = NULL;
   unsigned char *target_hashes = NULL;
   unsigned char *dep_hashes = NULL;
   uint32_t dep_count = 0u;
@@ -472,8 +474,9 @@ int model_rewrite_run(const NetOps *ops, const RewriteRequest *req,
     goto cleanup;
   }
   targets = calloc((size_t)prop_count, sizeof *targets);
+  txn_defs = calloc((size_t)prop_count, sizeof *txn_defs);
   target_hashes = calloc((size_t)prop_count, TREE_HASH_BYTES);
-  if (targets == NULL || target_hashes == NULL) {
+  if (targets == NULL || txn_defs == NULL || target_hashes == NULL) {
     store_fault_line(out, "rewrite", NULL, "", "Full", STORE_KIND_DB);
     goto cleanup;
   }
@@ -623,13 +626,24 @@ int model_rewrite_run(const NetOps *ops, const RewriteRequest *req,
         goto cleanup;
       }
       l2_checks++;
-      if (model_buf_append(&cand_buf, ares.code, ares.code_len) != MODEL_OK
-          || (ares.code_len > 0u && ares.code[ares.code_len - 1u] != '\n'
-              && model_buf_append_byte(&cand_buf, '\n') != MODEL_OK)) {
-        apply_result_free(&ares);
-        free(ns_text);
-        store_fault_line(out, "rewrite", targets[i].hash, targets[i].name, "Full", STORE_KIND_DB);
-        goto cleanup;
+      {
+        size_t need_nl = (ares.code_len > 0u && ares.code[ares.code_len - 1u] != '\n') ? 1u : 0u;
+        size_t dlen = ares.code_len + need_nl;
+        char *dcopy = arena_alloc(arena, dlen + 1u);
+        if (dcopy == NULL
+            || model_buf_append(&cand_buf, ares.code, ares.code_len) != MODEL_OK
+            || (need_nl && model_buf_append_byte(&cand_buf, '\n') != MODEL_OK)) {
+          apply_result_free(&ares);
+          free(ns_text);
+          store_fault_line(out, "rewrite", targets[i].hash, targets[i].name, "Full", STORE_KIND_DB);
+          goto cleanup;
+        }
+        if (ares.code_len > 0u) memcpy(dcopy, ares.code, ares.code_len);
+        if (need_nl) dcopy[ares.code_len] = '\n';
+        dcopy[dlen] = '\0';
+        txn_defs[i].name = targets[i].name;
+        txn_defs[i].text = dcopy;
+        txn_defs[i].text_len = dlen;
       }
       apply_result_free(&ares);
     }
@@ -689,8 +703,9 @@ int model_rewrite_run(const NetOps *ops, const RewriteRequest *req,
     goto cleanup;
   }
 
-  /* 9. Optional embedding of new and rehashed definitions BEFORE BEGIN IMMEDIATE (D6). */
-  if (req->embed_url != NULL) {
+  /* 9. Optional embedding of new and rehashed definitions BEFORE BEGIN IMMEDIATE (D6).
+   * Skipped during dry-run --txn emission because apply-txn is model-free. */
+  if (req->embed_url != NULL && req->txn_out_path == NULL) {
     EmbedConfig ecfg;
     RewriteRecheckCtx ectx;
     Machine *embed_m = &machine;
@@ -742,12 +757,21 @@ int model_rewrite_run(const NetOps *ops, const RewriteRequest *req,
   {
     StoreRewriteOpts ropts;
     RewriteRecheckCtx rctx;
+    TxnEmitTarget emit_target;
     memset(&ropts, 0, sizeof ropts);
     ropts.targets = targets;
     ropts.target_count = prop_count;
     ropts.vecs = vecs_ptr;
     ropts.law_cost = l2_checks > 0u ? l2_checks : 1u;
     ropts.root_hash = root_hash;
+    if (req->txn_out_path != NULL) {
+      emit_target.out_path = req->txn_out_path;
+      ropts.dry_run = 1;
+      ropts.txn_defs = txn_defs;
+      ropts.txn_def_count = prop_count;
+      ropts.txn_hook = txn_emit_file_hook;
+      ropts.txn_hook_ctx = &emit_target;
+    }
     memset(&rctx, 0, sizeof rctx);
     rctx.arena = arena;
     rctx.path = req->prog_path != NULL ? req->prog_path : "<rewrite>";
@@ -765,6 +789,7 @@ cleanup:
   free_ns_names(ns_names, ns_name_count);
   free(dep_hashes);
   free(target_hashes);
+  free(txn_defs);
   free(targets);
   model_buf_free(&cand_buf);
   model_buf_free(&ctx_buf);

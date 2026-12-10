@@ -215,6 +215,13 @@ if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/natops.wasm" 2>>"$tmp/err"; then
   echo "FAIL build natops: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
   fail=$((fail + 1))
 fi
+# Explicit --wasm flag (S7 U1, Q-S7-1 (a)): byte-identical to default -o OUT.
+status=0
+build/langc --kit build test/ir/natops.lang --wasm -o "$tmp/natops-flag.wasm" 2>"$tmp/err" || status=$?
+if [ "$status" -ne 0 ] || ! cmp -s "$tmp/natops.wasm" "$tmp/natops-flag.wasm"; then
+  echo "FAIL build natops --wasm: want exit 0 and byte-identical module, got exit $status"
+  fail=$((fail + 1))
+fi
 # The module of test/ir/block.lang (S3): the same build
 # check. The notrap row below uses it.
 status=0
@@ -223,6 +230,21 @@ if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/block.wasm" 2>>"$tmp/err"; then
   echo "FAIL build block: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
   fail=$((fail + 1))
 fi
+status=0
+build/langc --kit build test/ir/block.lang --wasm -o "$tmp/block-flag.wasm" 2>"$tmp/err" || status=$?
+if [ "$status" -ne 0 ] || ! cmp -s "$tmp/block.wasm" "$tmp/block-flag.wasm"; then
+  echo "FAIL build block --wasm: want exit 0 and byte-identical module, got exit $status"
+  fail=$((fail + 1))
+fi
+# Build target flag refusals (S7, Q-S7-1 (a), Q-S7-3 (a)): exit 2 USAGE.
+for bad_args in "--wasm --esm -o $tmp/bad.out" "--esm --runtime -o $tmp/bad.out" "--txn $tmp/bad.txn"; do
+  status=0
+  build/langc --kit build test/ir/natops.lang $bad_args 2>"$tmp/err" || status=$?
+  if [ "$status" -ne 2 ] || ! rg -q 'USAGE' "$tmp/err"; then
+    echo "FAIL build flag refusal ($bad_args): want exit 2 USAGE, got exit $status: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+done
 for mod in natops functions; do
   wasm-objdump -x "$tmp/$mod.wasm" 2>/dev/null | rg -q -x -F ' - memory[0] pages: initial=1 max=1' ||
     { echo "FAIL $mod.wasm: memory 0 is not initial=1 max=1"; fail=$((fail + 1)); }
@@ -253,6 +275,18 @@ while read -r name msg; do
     { echo "FAIL notrap bad $name: want exit 1 and $msg, got exit $status: $got"; fail=$((fail + 1)); }
 done <test/notrap/bad/expect.txt
 echo "notrap bad rows: $notrapbad checked"
+# The ESM bad rows (S7 U2, Q-S7-2 (a)): each line of test/esm/bad/expect.txt is
+# `NAME MESSAGE`. build/esmtool must exit 1 and print
+# `esmtool: test/esm/bad/NAME.mjs: MESSAGE`.
+esmbad=0
+while read -r name msg; do
+  esmbad=$((esmbad + 1))
+  status=0
+  got=$(build/esmtool "test/esm/bad/$name.mjs" 2>&1) || status=$?
+  [ "$status" -eq 1 ] && [ "$got" = "esmtool: test/esm/bad/$name.mjs: $msg" ] ||
+    { echo "FAIL esm bad $name: want exit 1 and $msg, got exit $status: $got"; fail=$((fail + 1)); }
+done <test/esm/bad/expect.txt
+echo "esm bad rows: $esmbad checked"
 # The kit evals of test/ir/spine.lang at 4. Each line is `NAME VALUE`.
 spineevals=0
 while read -r name want; do
@@ -275,11 +309,13 @@ addrTrap 4
 EOF
 echo "spine evals: $spineevals checked"
 
-# The Wasm target: each module builds and is valid. Then the differential:
-# on the grid of test/grid.awk, node and `langc eval` give the same result
-# for each entry. A trap on either side fails (Q-S2-5 (a)). The stderr of
-# eval stays separate from stdout. A file in test/ir/ takes --kit.
+# The Wasm and ESM targets: each module builds and passes static no-trap /
+# no-throw validation. Then the three-way differential: on the grid of
+# test/grid.awk, `langc eval`, Wasm (`run-wasm.mjs`) and ESM (`run-esm.mjs`)
+# give the same result for each entry. Any trap, throw or divergence fails
+# (Q-S2-5 (a), Q-S7-1 (a), Q-S7-2 (a)). A file in test/ir/ takes --kit.
 wasms=0
+esms=0
 cases=0
 mismatches=0
 difkit() {
@@ -289,12 +325,32 @@ difkit() {
   esac
 }
 for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-trap.lang; do
-  w="$tmp/$(basename "$f" .lang).wasm"
+  base=$(basename "$f" .lang)
+  w="$tmp/$base.wasm"
+  mjs="$tmp/$base.mjs"
   wasms=$((wasms + 1))
   if ! build/langc $(difkit "$f") build "$f" -o "$w" 2>"$tmp/w.err" || ! wasm-validate "$w" 2>>"$tmp/w.err" ||
     ! build/notraptool "$w" 2>>"$tmp/w.err" ||
     ! wasm-objdump -x "$w" >/dev/null 2>>"$tmp/w.err"; then
     echo "FAIL wasm $f: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  esms=$((esms + 1))
+  esm_sc_rc=0
+  if ! build/langc $(difkit "$f") build "$f" --esm -o "$mjs" 2>"$tmp/e.err"; then
+    echo "FAIL esm emit $f: $(head -n 1 "$tmp/e.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  esm_sc=$(build/esmtool "$mjs" 2>&1) || esm_sc_rc=$?
+  if [ "$esm_sc_rc" -ne 0 ] || [ -n "$esm_sc" ]; then
+    echo "FAIL esm scan $f: want exit 0 and no output, got exit $esm_sc_rc: $esm_sc"
+    fail=$((fail + 1))
+    continue
+  fi
+  if rg -n '\bthrow\b' "$mjs" >/dev/null 2>&1; then
+    echo "FAIL esm throw scan $f: found throw token in $mjs"
     fail=$((fail + 1))
     continue
   fi
@@ -312,24 +368,34 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     echo "$want" >>"$tmp/want.txt"
   done <"$tmp/cases.txt"
   if ! node test/run-wasm.mjs "$w" - <"$tmp/cases.txt" >"$tmp/got.txt" 2>"$tmp/w.err"; then
-    echo "FAIL node $f: $(head -n 1 "$tmp/w.err")"
+    echo "FAIL node wasm $f: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+    continue
+  fi
+  if ! node test/run-esm.mjs "$mjs" - <"$tmp/cases.txt" >"$tmp/got-esm.txt" 2>"$tmp/e.err"; then
+    echo "FAIL node esm $f: $(head -n 1 "$tmp/e.err")"
     fail=$((fail + 1))
     continue
   fi
   cases=$((cases + $(rg -c '.' "$tmp/cases.txt" || echo 0)))
-  paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" |
-    awk -F '|' '$2 == "trap" || $3 == "trap" || $2 != $3' >"$tmp/bad.txt"
+  paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" "$tmp/got-esm.txt" |
+    awk -F '|' '$2 == "trap" || $3 == "trap" || $4 == "trap" || $2 == "throw" || $3 == "throw" || $4 == "throw" || $2 != $3 || $3 != $4' >"$tmp/bad.txt"
   bad=$(rg -c '.' "$tmp/bad.txt" || echo 0)
   mismatches=$((mismatches + bad))
   [ "$bad" -eq 0 ] || { echo "FAIL differential $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
 done
 echo "wasm: $wasms modules valid"
+echo "esm: $esms modules valid"
 echo "differential: $cases cases, $mismatches mismatches"
-# T-5 (Q-S2-9 (b), Q-S2-11): a Flag argument of 2 or more is a typed Refused
-# result. The entry returns the status 1 and the value 0, and node prints
-# Refused, as `langc eval` does. Kill row of M7 (the status is always 0).
+# T-5 (Q-S2-9 (b), Q-S2-11, Q-S7-1 (a)): a Flag argument of 2 or more is a
+# typed Refused result on both Wasm and ESM. Flag entries return a 2-element
+# BigInt array [status, value]; non-Flag entries return one BigInt.
 got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "Refused" ] || { echo "FAIL wasm pick 2 4 9: want Refused, got $got"; fail=$((fail + 1)); }
+got=$(node test/run-esm.mjs "$tmp/entries.mjs" pick 2 4 9 2>&1) || true
+[ "$got" = "Refused" ] || { echo "FAIL esm pick 2 4 9: want Refused, got $got"; fail=$((fail + 1)); }
+got=$(node -e 'import(process.argv[1]).then((m) => { const p0 = m.pick(0n, 4n, 9n); const p2 = m.pick(2n, 4n, 9n); const d = m.dbl(5n); const ok = Array.isArray(p0) && p0.length === 2 && p0[0] === 0n && p0[1] === 9n && Array.isArray(p2) && p2.length === 2 && p2[0] === 1n && p2[1] === 0n && typeof d === "bigint" && d === 10n; process.stdout.write(ok ? "ok\n" : "bad\n"); })' "$tmp/entries.mjs" 2>&1) || true
+[ "$got" = "ok" ] || { echo "FAIL esm Flag ABI shape: want ok, got $got"; fail=$((fail + 1)); }
 
 status=0
 build/langc 2>/dev/null || status=$?
@@ -917,6 +983,110 @@ scan_db=0
 rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/db/ >/dev/null 2>"$tmp/scan-db.err" || scan_db=$?
 if [ "$scan_db" -ne 1 ]; then
   echo "FAIL store S6 db static scan: rc=$scan_db $(head -n 1 "$tmp/scan-db.err")"
+  fail=$((fail + 1))
+fi
+
+# S7 row 26: --txn dry-run emit (deterministic bytes, DB unchanged) + apply-txn
+# atomic commit matching direct rewrite DB state and post root_hash.
+storechecks=$((storechecks + 1))
+mkdir -p "$tmp/s7-prop" "$tmp/s7-noop" "$tmp/s7-exp"
+cp "$tmp/rw.lang" "$tmp/s7-rw.lang"
+build/langc add "$tmp/s7-direct.db" "$tmp/rw.lang" >/dev/null
+build/langc add "$tmp/s7-txn.db" "$tmp/rw.lang" >/dev/null
+build/storetool seed-vec "$tmp/s7-direct.db" rw target models/coderankembed.prompt 0 20000
+build/storetool seed-vec "$tmp/s7-direct.db" rw a0 models/coderankembed.prompt 1 20000
+build/storetool seed-vec "$tmp/s7-txn.db" rw target models/coderankembed.prompt 0 20000
+build/storetool seed-vec "$tmp/s7-txn.db" rw a0 models/coderankembed.prompt 1 20000
+printf 'def target : Code := codeNode a0 (codeNode a1 a2)\n' >"$tmp/s7-prop/rw.lang"
+printf 'def target : Code := codeNode (codeNode a0 a1) a2\n' >"$tmp/s7-noop/rw.lang"
+build/storetool dump "$tmp/s7-txn.db" >"$tmp/s7-pre.dump"
+r_t1=0; build/langc rewrite "$tmp/s7-txn.db" "$tmp/s7-prop/rw.lang" --query target --k 1 --txn "$tmp/s7-1.txn" >"$tmp/s7-t1.out" 2>"$tmp/s7-t1.err" || r_t1=$?
+r_t2=0; build/langc rewrite "$tmp/s7-txn.db" "$tmp/s7-prop/rw.lang" --query target --k 1 --txn "$tmp/s7-2.txn" >"$tmp/s7-t2.out" 2>"$tmp/s7-t2.err" || r_t2=$?
+build/storetool dump "$tmp/s7-txn.db" >"$tmp/s7-dry.dump"
+r_td=0; build/langc rewrite "$tmp/s7-direct.db" "$tmp/s7-prop/rw.lang" --query target --k 1 >"$tmp/s7-td.out" 2>"$tmp/s7-td.err" || r_td=$?
+r_ta=0; ta_out=$(build/langc apply-txn "$tmp/s7-txn.db" "$tmp/s7-1.txn" 2>"$tmp/s7-ta.err") || r_ta=$?
+build/storetool dump "$tmp/s7-direct.db" >"$tmp/s7-direct.dump"
+build/storetool dump "$tmp/s7-txn.db" >"$tmp/s7-post.dump"
+rg '^(def|ref|name|check) ' "$tmp/s7-direct.dump" >"$tmp/s7-direct.state"
+rg '^(def|ref|name|check) ' "$tmp/s7-post.dump" >"$tmp/s7-post.state"
+s7_dir_root=$(rg '^tx ' "$tmp/s7-direct.dump" | tail -n 1 | awk '{print $3}')
+s7_txn_root=$(rg '^tx ' "$tmp/s7-post.dump" | tail -n 1 | awk '{print $3}')
+r_te=0; build/langc export "$tmp/s7-txn.db" "$tmp/s7-exp" >"$tmp/s7-te.out" 2>"$tmp/s7-te.err" || r_te=$?
+r_tr=0; build/langc add "$tmp/s7-rt.db" "$tmp/s7-exp/rw.lang" >"$tmp/s7-tr.out" 2>"$tmp/s7-tr.err" || r_tr=$?
+build/storetool dump "$tmp/s7-rt.db" >"$tmp/s7-rt.dump"
+rg '^name ' "$tmp/s7-post.dump" >"$tmp/s7-post.names"
+rg '^name ' "$tmp/s7-rt.dump" >"$tmp/s7-rt.names"
+if [ "$r_t1" -ne 0 ] || [ "$r_t2" -ne 0 ] || [ "$r_td" -ne 0 ] || [ "$r_ta" -ne 0 ] ||
+  [ "$r_te" -ne 0 ] || [ "$r_tr" -ne 0 ] ||
+  ! cmp -s "$tmp/s7-1.txn" "$tmp/s7-2.txn" ||
+  ! cmp -s "$tmp/s7-pre.dump" "$tmp/s7-dry.dump" ||
+  ! rg -q '^\{"schema":"graft-lang/txn/v1","checker_hash":"[0-9a-f]{64}","namespace":"rw","base_root":"[0-9a-f]{64}","targets":\[' "$tmp/s7-1.txn" ||
+  ! printf '%s\n' "$ta_out" | rg -q '"verb":"apply-txn"' ||
+  ! printf '%s\n' "$ta_out" | rg -q '"laws":[1-9]' ||
+  [ -z "$s7_dir_root" ] || [ "$s7_dir_root" != "$s7_txn_root" ] ||
+  ! cmp -s "$tmp/s7-direct.state" "$tmp/s7-post.state" ||
+  ! cmp -s "$tmp/s7-post.names" "$tmp/s7-rt.names"; then
+  echo "FAIL store S7 txn emit/apply: rc=($r_t1,$r_t2,$r_td,$r_ta,$r_te,$r_tr) out='$ta_out' roots=($s7_dir_root,$s7_txn_root)"
+  fail=$((fail + 1))
+fi
+
+# S7 row 27: apply-txn replay idempotence (second apply faults stale codebase)
+# and 0-repoint --txn refusal (empty transaction, no file written).
+storechecks=$((storechecks + 1))
+r_rep=0; out_rep=$(build/langc apply-txn "$tmp/s7-txn.db" "$tmp/s7-1.txn" 2>/dev/null) || r_rep=$?
+build/storetool dump "$tmp/s7-txn.db" >"$tmp/s7-post-rep.dump"
+build/langc add "$tmp/s7-noop.db" "$tmp/rw.lang" >/dev/null
+build/storetool seed-vec "$tmp/s7-noop.db" rw target models/coderankembed.prompt 0 20000
+build/storetool dump "$tmp/s7-noop.db" >"$tmp/s7-noop-pre.dump"
+r_np=0; out_np=$(build/langc rewrite "$tmp/s7-noop.db" "$tmp/s7-noop/rw.lang" --query target --k 1 --txn "$tmp/s7-noop.txn" 2>/dev/null) || r_np=$?
+build/storetool dump "$tmp/s7-noop.db" >"$tmp/s7-noop-post.dump"
+if [ "$r_rep" -ne 1 ] ||
+  ! printf '%s\n' "$out_rep" | rg -q '"fault":"apply-txn".*"constraint":"stale codebase","kind":"db"' ||
+  ! cmp -s "$tmp/s7-post.dump" "$tmp/s7-post-rep.dump" ||
+  [ "$r_np" -ne 1 ] || [ -e "$tmp/s7-noop.txn" ] ||
+  ! printf '%s\n' "$out_np" | rg -q '"constraint":"empty transaction","kind":"txn"' ||
+  ! cmp -s "$tmp/s7-noop-pre.dump" "$tmp/s7-noop-post.dump"; then
+  echo "FAIL store S7 txn replay/empty: rc=($r_rep,$r_np) rep='$out_rep' np='$out_np'"
+  fail=$((fail + 1))
+fi
+
+# S7 row 28: apply-txn rollback checks on malformed, truncated, schema,
+# checker hash, empty repoints, claim mismatch and law violation (DB dump unchanged).
+storechecks=$((storechecks + 1))
+printf '{not json}\n' >"$tmp/s7-bad-mal.txn"
+awk '{ printf "%s", substr($0, 1, int(length($0) / 2)) }' "$tmp/s7-1.txn" >"$tmp/s7-bad-trunc.txn"
+awk '{ sub(/graft-lang\/txn\/v1/, "graft-lang/txn/v2"); print }' "$tmp/s7-1.txn" >"$tmp/s7-bad-schema.txn"
+awk '{ sub(/"checker_hash":"[0-9a-f]{64}"/, "\"checker_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\""); print }' "$tmp/s7-1.txn" >"$tmp/s7-bad-ch.txn"
+awk '{ sub(/"repoints":\[[^\]]*\]/, "\"repoints\":[]"); print }' "$tmp/s7-1.txn" >"$tmp/s7-bad-empty.txn"
+awk '{ sub(/"post_root":"[0-9a-f]{64}"/, "\"post_root\":\"0000000000000000000000000000000000000000000000000000000000000000\""); print }' "$tmp/s7-1.txn" >"$tmp/s7-bad-claim.txn"
+awk '{ sub(/codeNode a0 \(codeNode a1 a2\)/, "codeAtom sz2"); print }' "$tmp/s7-1.txn" >"$tmp/s7-bad-law.txn"
+build/storetool dump "$tmp/s7-noop.db" >"$tmp/s7-rb-pre.dump"
+r_m=0; out_m=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-mal.txn" 2>/dev/null) || r_m=$?
+r_trc=0; out_trc=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-trunc.txn" 2>/dev/null) || r_trc=$?
+r_sc=0; out_sc=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-schema.txn" 2>/dev/null) || r_sc=$?
+r_ch=0; out_ch=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-ch.txn" 2>/dev/null) || r_ch=$?
+r_em=0; out_em=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-empty.txn" 2>/dev/null) || r_em=$?
+r_cl=0; out_cl=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-claim.txn" 2>/dev/null) || r_cl=$?
+r_lw=0; out_lw=$(build/langc apply-txn "$tmp/s7-noop.db" "$tmp/s7-bad-law.txn" 2>/dev/null) || r_lw=$?
+build/storetool dump "$tmp/s7-noop.db" >"$tmp/s7-rb-post.dump"
+if [ "$r_m" -ne 1 ] || ! printf '%s\n' "$out_m" | rg -q '"constraint":"malformed","kind":"txn"' ||
+  [ "$r_trc" -ne 1 ] || ! printf '%s\n' "$out_trc" | rg -q '"constraint":"truncated","kind":"txn"' ||
+  [ "$r_sc" -ne 1 ] || ! printf '%s\n' "$out_sc" | rg -q '"constraint":"schema","kind":"txn"' ||
+  [ "$r_ch" -ne 1 ] || ! printf '%s\n' "$out_ch" | rg -q '"constraint":"checker hash","kind":"txn"' ||
+  [ "$r_em" -ne 1 ] || ! printf '%s\n' "$out_em" | rg -q '"constraint":"empty transaction","kind":"txn"' ||
+  [ "$r_cl" -ne 1 ] || ! printf '%s\n' "$out_cl" | rg -q '"constraint":"claim mismatch","kind":"txn"' ||
+  [ "$r_lw" -ne 1 ] || ! printf '%s\n' "$out_lw" | rg -q '"name":"lawL1","constraint":"re-check: PATH_END","kind":"law"' ||
+  ! cmp -s "$tmp/s7-rb-pre.dump" "$tmp/s7-rb-post.dump"; then
+  echo "FAIL store S7 txn rollbacks: rc=($r_m,$r_trc,$r_sc,$r_ch,$r_em,$r_cl,$r_lw) m='$out_m' trc='$out_trc' sc='$out_sc' ch='$out_ch' em='$out_em' cl='$out_cl' lw='$out_lw'"
+  fail=$((fail + 1))
+fi
+
+# S7 row 29: R1 static scan of target back ends (src/wasm.c, src/esm.c).
+storechecks=$((storechecks + 1))
+scan_tgt=0
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/wasm.c src/esm.c >/dev/null 2>"$tmp/scan-tgt.err" || scan_tgt=$?
+if [ "$scan_tgt" -ne 1 ]; then
+  echo "FAIL store S7 target static scan: rc=$scan_tgt $(head -n 1 "$tmp/scan-tgt.err")"
   fail=$((fail + 1))
 fi
 

@@ -14,6 +14,8 @@
 #include "db/export.h"
 #include "db/query.h"
 #include "db/store.h"
+#include "db/txn.h"
+#include "esm.h"
 #include "front/check.h"
 #include "front/front.h"
 #include "front/lexer.h"
@@ -39,7 +41,15 @@ typedef enum {
   CMD_QUERY,
   CMD_APPLY,
   CMD_REWRITE,
+  CMD_APPLY_TXN,
 } Command;
+
+/* S7 run targets (Q-S7-1 (a)). BUILD_WASM is 0, so the memset default keeps
+   the seed form `build PROG -o OUT`. */
+typedef enum {
+  BUILD_WASM = 0,
+  BUILD_ESM,
+} BuildTarget;
 
 typedef struct {
   Command command;
@@ -55,6 +65,7 @@ typedef struct {
   int arg_count;
   const char *out_path;
   int runtime;
+  BuildTarget target;
   CheckMode mode; /* orbit-lang S3: --kit selects the kit mode */
   /* S5 host model options (M1, M2, M7). */
   const char *model_url;
@@ -72,6 +83,8 @@ typedef struct {
   const char *apply_url;
   const char *apply_model;
   const char *apply_template;
+  /* S7 JSON transaction path (M4, Q-S7-3 (a)). */
+  const char *txn_path;
 } Options;
 
 static const struct {
@@ -89,6 +102,7 @@ static const struct {
   {"query", CMD_QUERY},
   {"apply", CMD_APPLY},
   {"rewrite", CMD_REWRITE},
+  {"apply-txn", CMD_APPLY_TXN},
 };
 
 static int usage(FILE *err) {
@@ -96,13 +110,14 @@ static int usage(FILE *err) {
         "       langc [--kit] eval [--db DB [--embed-model ID] [--embed-template PATH]] PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
-        "       langc [--kit] build PROG -o OUT [--runtime]\n"
+        "       langc [--kit] build PROG [--wasm | --esm] -o OUT [--runtime]\n"
         "       langc [--kit] add DB FILE [--embed-url URL] [--embed-model ID] [--embed-template PATH]\n"
         "       langc [--kit] rename DB NS OLD NEW\n"
         "       langc [--kit] export DB DIR\n"
         "       langc [--kit] query DB KIND [ARG]\n"
         "       langc [--kit] apply --url URL --orig FILE --snippet FILE --phi-off N --phi-len N [--model ID] [--template PATH]\n"
-        "       langc [--kit] rewrite DB FILE --query NAME --k N [--apply-url URL] [--apply-model ID] [--apply-template PATH] [--embed-url URL] [--embed-model ID] [--embed-template PATH]\n"
+        "       langc [--kit] rewrite DB FILE --query NAME --k N [--apply-url URL] [--apply-model ID] [--apply-template PATH] [--embed-url URL] [--embed-model ID] [--embed-template PATH] [--txn OUT]\n"
+        "       langc [--kit] apply-txn DB TXN\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -118,14 +133,28 @@ static int find_command(const char *word, Command *out) {
 }
 
 static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int has_wasm = 0;
+  int has_esm = 0;
   for (int i = 3; i < argc; i++) {
     int is_out = strcmp(argv[i], "-o") == 0 && i + 1 < argc;
     int is_runtime = strcmp(argv[i], "--runtime") == 0;
-    if (!is_out && !is_runtime) return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
+    int is_wasm = strcmp(argv[i], "--wasm") == 0;
+    int is_esm = strcmp(argv[i], "--esm") == 0;
+    if (strcmp(argv[i], "--txn") == 0) {
+      return diag_fail(diag, "USAGE", NULL, "--txn is only valid on rewrite, not build");
+    }
+    if (!is_out && !is_runtime && !is_wasm && !is_esm) {
+      return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
+    }
     opt->out_path = is_out ? argv[i + 1] : opt->out_path;
     opt->runtime |= is_runtime;
+    has_wasm |= is_wasm;
+    has_esm |= is_esm;
     i += is_out;
   }
+  if (has_wasm && has_esm) return diag_fail(diag, "USAGE", NULL, "cannot combine --wasm and --esm");
+  if (has_esm && opt->runtime) return diag_fail(diag, "USAGE", NULL, "--runtime is only valid with --wasm");
+  opt->target = has_esm ? BUILD_ESM : BUILD_WASM;
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
@@ -243,6 +272,10 @@ static int parse_rewrite_options(int argc, char **argv, Options *opt, Diag *diag
       opt->model_id = argv[++i];
     } else if (strcmp(argv[i], "--embed-template") == 0 && i + 1 < argc) {
       opt->model_template = argv[++i];
+    } else if (strcmp(argv[i], "--txn") == 0 && i + 1 < argc) {
+      opt->txn_path = argv[++i];
+      if (opt->txn_path[0] == '\0')
+        return diag_fail(diag, "USAGE", NULL, "--txn OUT must not be empty");
     } else {
       return diag_fail(diag, "USAGE", NULL, "unknown rewrite argument '%s'", argv[i]);
     }
@@ -298,6 +331,11 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       return parse_apply_options(argc, argv, opt, diag);
     case CMD_REWRITE:
       return parse_rewrite_options(argc, argv, opt, diag);
+    case CMD_APPLY_TXN:
+      if (argc != 4) return diag_fail(diag, "USAGE", NULL, "apply-txn needs DB TXN");
+      opt->db_path = argv[2];
+      opt->txn_path = argv[3];
+      return 1;
   }
   return 0;
 }
@@ -500,7 +538,36 @@ static int rewrite_command(const Options *opt, Arena *arena, Diag *diag) {
   req.embed_url = opt->model_url;
   req.embed_model = opt->model_id;
   req.embed_template = opt->model_template;
+  req.txn_out_path = opt->txn_path;
   return model_rewrite_run(NULL, &req, arena, stdout);
+}
+
+static int apply_txn_command(const Options *opt, Arena *arena, Diag *diag) {
+  FILE *file = fopen(opt->txn_path, "rb");
+  char *buf;
+  size_t count;
+  int read_error;
+  TxnApplyRequest req;
+  if (file == NULL) return diag_fail(diag, "IO", NULL, "cannot open %s", opt->txn_path) + 2;
+  buf = arena_alloc(arena, TXN_MAX_BYTES + 1u);
+  count = buf == NULL ? 0u : fread(buf, 1u, TXN_MAX_BYTES + 1u, file);
+  read_error = ferror(file);
+  fclose(file);
+  if (buf == NULL) return diag_fail(diag, "OOM", NULL, "no memory for %s", opt->txn_path) + 2;
+  if (read_error) return diag_fail(diag, "IO", NULL, "cannot read %s", opt->txn_path) + 2;
+  if (count > TXN_MAX_BYTES) {
+    store_fault_line(stdout, "apply-txn", NULL, "", "malformed", STORE_KIND_TXN);
+    return 1;
+  }
+  buf[count] = '\0';
+  memset(&req, 0, sizeof req);
+  req.db_path = opt->db_path;
+  req.txn_path = opt->txn_path;
+  req.txn_bytes = buf;
+  req.txn_len = count;
+  req.mode = opt->mode;
+  req.checker_hash = CHECKER_HASH;
+  return txn_apply_run(&req, arena, stdout);
 }
 
 typedef struct {
@@ -717,11 +784,19 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_QUERY:
     case CMD_APPLY:
     case CMD_REWRITE:
+    case CMD_APPLY_TXN:
       break;
   }
   out = fopen(opt->out_path, "wb");
   if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
-  ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
+  switch (opt->target) {
+    case BUILD_WASM:
+      ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
+      break;
+    case BUILD_ESM:
+      ok = esm_write(&prog, out, stderr);
+      break;
+  }
   return fclose(out) == 0 && ok ? 0 : 1;
 }
 
@@ -743,6 +818,8 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       return apply_command(opt, arena, diag);
     case CMD_REWRITE:
       return rewrite_command(opt, arena, diag);
+    case CMD_APPLY_TXN:
+      return apply_txn_command(opt, arena, diag);
     case CMD_CHECK:
     case CMD_EVAL:
     case CMD_IR:
@@ -768,6 +845,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_QUERY:
     case CMD_APPLY:
     case CMD_REWRITE:
+    case CMD_APPLY_TXN:
       break;
   }
   return run_target(opt, &machine, diag);

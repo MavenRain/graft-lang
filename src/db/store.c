@@ -36,6 +36,21 @@ typedef struct {
   int has_vectors;
   unsigned laws;
   int has_laws;
+  unsigned char base_root[TREE_HASH_BYTES];
+  const StoreTargetSnap *txn_targets;
+  uint32_t txn_target_count;
+  const StoreTxnDef *txn_defs;
+  uint32_t txn_def_count;
+  uint32_t txn_law_cost;
+  unsigned char *txn_fresh;
+  uint32_t txn_fresh_count;
+  uint32_t txn_fresh_cap;
+  StoreTxnRepoint *txn_repoints;
+  uint32_t txn_repoint_count;
+  uint32_t txn_repoint_cap;
+  int dry_run;
+  StoreTxnHook txn_hook;
+  void *txn_hook_ctx;
   int faulted;
   int printed;
   StoreFaultKind fault_kind;
@@ -290,6 +305,7 @@ static const char *store_kind_text(StoreFaultKind kind) {
     case STORE_KIND_DB: return "db";
     case STORE_KIND_MODEL: return "model";
     case STORE_KIND_LAW: return "law";
+    case STORE_KIND_TXN: return "txn";
   }
   return "db";
 }
@@ -405,10 +421,27 @@ static void store_affected_item(StoreRun *run, const char *name) {
   store_json_str(run->affected, name);
 }
 
-static void store_repoint_item(StoreRun *run, const char *ns, const char *name,
-                               const char *old_name,
-                               const unsigned char old_hash[TREE_HASH_BYTES],
-                               const unsigned char new_hash[TREE_HASH_BYTES]) {
+static int store_repoint_item(StoreRun *run, const char *ns, const char *name,
+                              const char *old_name,
+                              const unsigned char old_hash[TREE_HASH_BYTES],
+                              const unsigned char new_hash[TREE_HASH_BYTES]) {
+  if (run->txn_repoint_count == run->txn_repoint_cap) {
+    uint32_t ncap = run->txn_repoint_cap == 0u ? 8u : run->txn_repoint_cap * 2u;
+    StoreTxnRepoint *grown = realloc(run->txn_repoints, (size_t)ncap * sizeof *grown);
+    if (grown == NULL) return store_db_fault(run, SQLITE_NOMEM, new_hash, name);
+    run->txn_repoints = grown;
+    run->txn_repoint_cap = ncap;
+  }
+  {
+    size_t nlen = strlen(name);
+    char *copy = malloc(nlen + 1u);
+    if (copy == NULL) return store_db_fault(run, SQLITE_NOMEM, new_hash, name);
+    memcpy(copy, name, nlen + 1u);
+    run->txn_repoints[run->txn_repoint_count].name = copy;
+    memcpy(run->txn_repoints[run->txn_repoint_count].old_hash, old_hash, TREE_HASH_BYTES);
+    memcpy(run->txn_repoints[run->txn_repoint_count].new_hash, new_hash, TREE_HASH_BYTES);
+    run->txn_repoint_count++;
+  }
   store_comma(run->repointed);
   sqlite3_str_appendall(run->repointed, "{\"ns\":");
   store_json_str(run->repointed, ns);
@@ -423,6 +456,7 @@ static void store_repoint_item(StoreRun *run, const char *ns, const char *name,
   sqlite3_str_appendall(run->repointed, "\",\"new\":\"");
   store_hex(run->repointed, new_hash);
   sqlite3_str_appendall(run->repointed, "\"}");
+  return 1;
 }
 
 static int store_insert_def(StoreRun *run, const unsigned char *hash, const char *kind,
@@ -440,6 +474,15 @@ static int store_insert_def(StoreRun *run, const unsigned char *hash, const char
     run->types++;
     return 1;
   }
+  if (run->txn_fresh_count == run->txn_fresh_cap) {
+    uint32_t ncap = run->txn_fresh_cap == 0u ? 8u : run->txn_fresh_cap * 2u;
+    unsigned char *grown = realloc(run->txn_fresh, (size_t)ncap * TREE_HASH_BYTES);
+    if (grown == NULL) return store_db_fault(run, SQLITE_NOMEM, hash, name);
+    run->txn_fresh = grown;
+    run->txn_fresh_cap = ncap;
+  }
+  memcpy(run->txn_fresh + (size_t)run->txn_fresh_count * TREE_HASH_BYTES, hash, TREE_HASH_BYTES);
+  run->txn_fresh_count++;
   run->defs++;
   store_comma(run->fresh);
   sqlite3_str_appendchar(run->fresh, 1, '"');
@@ -515,8 +558,7 @@ static int store_name(StoreRun *run, const unsigned char *hash, const char *name
   if (rc != SQLITE_DONE) return store_db_fault(run, rc, hash, name);
   run->moved++;
   store_affected_item(run, name);
-  store_repoint_item(run, run->ns, name, NULL, old, hash);
-  return 1;
+  return store_repoint_item(run, run->ns, name, NULL, old, hash);
 }
 
 static int store_one(StoreRun *run, Machine *m, const TreeRefs *refs,
@@ -582,6 +624,7 @@ static int store_txlog(StoreRun *run) {
   char *fresh = store_array_finish(&run->fresh);
   StoreArg a[4];
   int rc = SQLITE_NOMEM;
+  int hook_failed = 0;
   if (affected != NULL && repointed != NULL && fresh != NULL) {
     rc = store_root_hash(run->db, root);
     if (rc == SQLITE_OK) {
@@ -589,17 +632,60 @@ static int store_txlog(StoreRun *run) {
       if (run->counts == NULL) {
         rc = SQLITE_NOMEM;
       } else {
-        a[0] = store_text(repointed);
-        a[1] = store_text(fresh);
-        a[2] = store_blob(root, TREE_HASH_BYTES);
-        a[3] = store_text(run->counts);
-        rc = store_step(run->db, "INSERT INTO txlog (repointed, new_hashes, root_hash, counts) VALUES (?1, ?2, ?3, ?4)", a, 4, NULL);
+        if (run->txn_hook != NULL) {
+          StoreTxnSummary summary;
+          StoreFaultKind fk = STORE_KIND_TXN;
+          char fname[STORE_TEXT_BYTES];
+          char fcon[STORE_TEXT_BYTES];
+          memset(&summary, 0, sizeof summary);
+          fname[0] = '\0';
+          fcon[0] = '\0';
+          summary.ns = run->ns;
+          summary.checker_hash = run->checker_hash;
+          summary.base_root = run->base_root;
+          summary.post_root = root;
+          summary.targets = run->txn_targets;
+          summary.target_count = run->txn_target_count;
+          summary.defs = run->txn_defs;
+          summary.def_count = run->txn_def_count;
+          summary.new_hashes = run->txn_fresh;
+          summary.new_hash_count = run->txn_fresh_count;
+          summary.repoints = run->txn_repoints;
+          summary.repoint_count = run->txn_repoint_count;
+          summary.defs_count = run->defs;
+          summary.types_count = run->types;
+          summary.refs_count = run->refs;
+          summary.names_count = run->names;
+          summary.repointed_count = run->moved;
+          summary.rehashed_count = run->rehashed;
+          summary.rechecked_count = run->rechecked;
+          summary.laws_count = run->laws;
+          summary.law_cost = run->txn_law_cost;
+          summary.counts_json = run->counts;
+          if (!run->txn_hook(run->txn_hook_ctx, &summary, &fk,
+                             fname, sizeof fname, fcon, sizeof fcon)) {
+            store_fault(run, fk, NULL, fname, fcon[0] != '\0' ? fcon : "claim mismatch");
+            hook_failed = 1;
+          }
+        }
+        if (!hook_failed) {
+          if (run->dry_run) {
+            rc = SQLITE_DONE;
+          } else {
+            a[0] = store_text(repointed);
+            a[1] = store_text(fresh);
+            a[2] = store_blob(root, TREE_HASH_BYTES);
+            a[3] = store_text(run->counts);
+            rc = store_step(run->db, "INSERT INTO txlog (repointed, new_hashes, root_hash, counts) VALUES (?1, ?2, ?3, ?4)", a, 4, NULL);
+          }
+        }
       }
     }
   }
   sqlite3_free(affected);
   sqlite3_free(repointed);
   sqlite3_free(fresh);
+  if (hook_failed) return 0;
   return rc == SQLITE_DONE ? 1 : store_db_fault(run, rc, NULL, "");
 }
 
@@ -1305,7 +1391,7 @@ static int store_rehash(StoreRun *run, const Machine *stored, StorePlan *plan) {
     if (ok) {
       run->moved++;
       store_affected_item(run, nname);
-      store_repoint_item(run, run->ns, nname, NULL, dep->old, dep->now);
+      ok = store_repoint_item(run, run->ns, nname, NULL, dep->old, dep->now);
     }
   }
   store_snap_free(&snap);
@@ -1344,9 +1430,10 @@ static void store_run_init(StoreRun *run, sqlite3 *db, const char *verb,
 }
 
 static int store_run_end(StoreRun *run, int ok, FILE *out) {
+  uint32_t i;
   ok = ok && store_txlog(run);
-  ok = ok && store_exec(run, "COMMIT");
-  if (!ok) sqlite3_exec(run->db, "ROLLBACK", NULL, NULL, NULL);
+  if (ok && !run->dry_run) ok = store_exec(run, "COMMIT");
+  if (!ok || run->dry_run) sqlite3_exec(run->db, "ROLLBACK", NULL, NULL, NULL);
   if (ok)
     fprintf(out, "%s\n", run->counts);
   else if (!run->printed)
@@ -1354,6 +1441,9 @@ static int store_run_end(StoreRun *run, int ok, FILE *out) {
   if (run->affected != NULL) sqlite3_free(sqlite3_str_finish(run->affected));
   if (run->repointed != NULL) sqlite3_free(sqlite3_str_finish(run->repointed));
   if (run->fresh != NULL) sqlite3_free(sqlite3_str_finish(run->fresh));
+  for (i = 0u; i < run->txn_repoint_count; i++) free(run->txn_repoints[i].name);
+  free(run->txn_repoints);
+  free(run->txn_fresh);
   sqlite3_free(run->counts);
   run->counts = NULL;
   return ok ? 0 : 1;
@@ -1607,13 +1697,26 @@ static int store_verify_targets(StoreRun *run, const StoreTargetSnap *targets,
   return 1;
 }
 
+static int store_verify_root(StoreRun *run, const unsigned char *root_hash) {
+  unsigned char current[TREE_HASH_BYTES];
+  int rc = store_root_hash(run->db, current);
+  if (rc != SQLITE_OK) return store_db_fault(run, rc, NULL, "");
+  memcpy(run->base_root, current, TREE_HASH_BYTES);
+  if (root_hash != NULL && memcmp(current, root_hash, TREE_HASH_BYTES) != 0)
+    return store_fault(run, STORE_KIND_DB, NULL, "", "stale codebase");
+  return 1;
+}
+
 static int store_commit_internal(sqlite3 *db, const char *verb, const char *ns, Machine *m,
                                  const unsigned char checker_hash[TREE_HASH_BYTES],
                                  const StoreVectors *vecs,
-                                 const StoreTargetSnap *targets, uint32_t target_count,
-                                 uint32_t law_cost,
-                                 const unsigned char *root_hash,
+                                 const StoreRewriteOpts *opts,
                                  StoreRecheck recheck, void *ctx, FILE *out) {
+  const StoreTargetSnap *targets = opts != NULL ? opts->targets : NULL;
+  uint32_t target_count = opts != NULL ? opts->target_count : 0u;
+  uint32_t law_cost = opts != NULL ? opts->law_cost : 0u;
+  const unsigned char *root_hash = opts != NULL ? opts->root_hash : NULL;
+  int check_root_first = opts != NULL ? opts->check_root_first : 0;
   unsigned char *hashes = NULL;
   unsigned char *known = NULL;
   unsigned char *used = NULL;
@@ -1626,18 +1729,26 @@ static int store_commit_internal(sqlite3 *db, const char *verb, const char *ns, 
   int rc;
   memset(&plan, 0, sizeof plan);
   store_run_init(&run, db, verb, ns == NULL ? "" : ns, checker_hash);
+  if (opts != NULL) {
+    run.txn_targets = opts->targets;
+    run.txn_target_count = opts->target_count;
+    run.txn_defs = opts->txn_defs;
+    run.txn_def_count = opts->txn_def_count;
+    run.txn_law_cost = opts->law_cost;
+    run.dry_run = opts->dry_run;
+    run.txn_hook = opts->txn_hook;
+    run.txn_hook_ctx = opts->txn_hook_ctx;
+  }
   ok = ns != NULL && ns[0] != '\0' ? 1 : store_fault(&run, STORE_KIND_DEFINITION, NULL, "", "bad namespace");
   ok = ok && (checker_hash != NULL ? 1 : store_fault(&run, STORE_KIND_DEFINITION, NULL, "", "no checker hash"));
   ok = ok && store_slots(&run, m, &refs, &hashes, &known, &used);
   ok = ok && store_exec(&run, "BEGIN IMMEDIATE");
-  if (ok && target_count > 0u)
-    ok = store_verify_targets(&run, targets, target_count);
-  if (ok && root_hash != NULL) {
-    unsigned char current[TREE_HASH_BYTES];
-    rc = store_root_hash(db, current);
-    ok = rc == SQLITE_OK ? 1 : store_db_fault(&run, rc, NULL, "");
-    if (ok && memcmp(current, root_hash, TREE_HASH_BYTES) != 0)
-      ok = store_fault(&run, STORE_KIND_DB, NULL, "", "stale codebase");
+  if (ok && check_root_first) {
+    ok = store_verify_root(&run, root_hash);
+    if (ok && target_count > 0u) ok = store_verify_targets(&run, targets, target_count);
+  } else {
+    if (ok && target_count > 0u) ok = store_verify_targets(&run, targets, target_count);
+    if (ok && (root_hash != NULL || run.txn_hook != NULL)) ok = store_verify_root(&run, root_hash);
   }
   for (i = 0; ok && i < m->def_count; i++)
     ok = m->defs[i].origin != ORIGIN_PROGRAM || store_scan_one(&run, m, &refs, hashes, known, &plan, i);
@@ -1701,7 +1812,7 @@ int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
                       const StoreVectors *vecs,
                       StoreRecheck recheck, void *ctx, FILE *out) {
   return store_commit_internal(db, "add", ns, m, checker_hash, vecs,
-                               NULL, 0u, 0u, NULL, recheck, ctx, out);
+                               NULL, recheck, ctx, out);
 }
 
 int store_rewrite(sqlite3 *db, const char *ns, Machine *m,
@@ -1709,12 +1820,9 @@ int store_rewrite(sqlite3 *db, const char *ns, Machine *m,
                   const StoreRewriteOpts *opts,
                   StoreRecheck recheck, void *ctx, FILE *out) {
   const StoreVectors *vecs = opts != NULL ? opts->vecs : NULL;
-  const StoreTargetSnap *targets = opts != NULL ? opts->targets : NULL;
-  uint32_t target_count = opts != NULL ? opts->target_count : 0u;
-  uint32_t law_cost = opts != NULL ? opts->law_cost : 0u;
-  return store_commit_internal(db, "rewrite", ns, m, checker_hash, vecs,
-                               targets, target_count, law_cost,
-                               opts != NULL ? opts->root_hash : NULL, recheck, ctx, out);
+  const char *verb = (opts != NULL && opts->verb != NULL) ? opts->verb : "rewrite";
+  return store_commit_internal(db, verb, ns, m, checker_hash, vecs,
+                               opts, recheck, ctx, out);
 }
 
 int store_add(sqlite3 *db, const char *ns, Machine *m,
@@ -1769,7 +1877,7 @@ int store_rename(sqlite3 *db, const char *ns, const char *old,
     run.names = 1;
     store_affected_item(&run, old);
     store_affected_item(&run, new_name);
-    store_repoint_item(&run, ns, new_name, old, hash, hash);
+    ok = store_repoint_item(&run, ns, new_name, old, hash, hash);
   }
   return store_run_end(&run, ok, out);
 }

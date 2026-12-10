@@ -39,13 +39,15 @@ typedef struct {
 
 /* The kind field of a JSON fault line: a refused definition, a type
  * constraint of a dependent, a database I/O fault (R1 / E-3), a host
- * model transport/decode fault (S5, M7), or a cubical law failure (S6). */
+ * model transport/decode fault (S5, M7), a cubical law failure (S6), or a
+ * JSON transaction document fault (S7, R1 / E-2). */
 typedef enum {
   STORE_KIND_DEFINITION,
   STORE_KIND_TYPE,
   STORE_KIND_DB,
   STORE_KIND_MODEL,
-  STORE_KIND_LAW
+  STORE_KIND_LAW,
+  STORE_KIND_TXN
 } StoreFaultKind;
 
 /* One precomputed stored embedding row for vectors(def_hash, model_hash, vec). */
@@ -161,13 +163,71 @@ typedef struct {
   unsigned char hash[TREE_HASH_BYTES];
 } StoreTargetSnap;
 
-/* Parameters for an atomic rewrite transaction (S6, M4, Q-S6-1 (a), Q-S6-4 (a)). */
+/* One candidate definition text recorded in a JSON transaction document (S7). */
+typedef struct {
+  const char *name;
+  const char *text;
+  size_t text_len;
+} StoreTxnDef;
+
+/* One name repoint observed during a rewrite transaction (S7). */
+typedef struct {
+  char *name;
+  unsigned char old_hash[TREE_HASH_BYTES];
+  unsigned char new_hash[TREE_HASH_BYTES];
+} StoreTxnRepoint;
+
+/* Derived transaction summary handed to StoreTxnHook right before COMMIT or
+ * dry-run ROLLBACK (S7, Q-S7-3 (a), Q-S7-4 (a)). */
+typedef struct {
+  const char *ns;
+  const unsigned char *checker_hash;
+  const unsigned char *base_root;
+  const unsigned char *post_root;
+  const StoreTargetSnap *targets;
+  uint32_t target_count;
+  const StoreTxnDef *defs;
+  uint32_t def_count;
+  const unsigned char *new_hashes;
+  uint32_t new_hash_count;
+  const StoreTxnRepoint *repoints;
+  uint32_t repoint_count;
+  unsigned defs_count;
+  unsigned types_count;
+  unsigned refs_count;
+  unsigned names_count;
+  unsigned repointed_count;
+  unsigned rehashed_count;
+  unsigned rechecked_count;
+  unsigned laws_count;
+  uint32_t law_cost;
+  const char *counts_json;
+} StoreTxnSummary;
+
+/* Optional hook invoked inside BEGIN IMMEDIATE after writes and post_root
+ * hashing, before COMMIT (or before ROLLBACK when dry_run is nonzero).
+ * Returns 1 to proceed, or 0 after setting *fault_kind and fault_constraint
+ * (and optionally fault_name) to refuse and ROLLBACK. */
+typedef int (*StoreTxnHook)(void *ctx, const StoreTxnSummary *summary,
+                            StoreFaultKind *fault_kind,
+                            char *fault_name, size_t fault_name_cap,
+                            char *fault_constraint, size_t fault_constraint_cap);
+
+/* Parameters for an atomic rewrite transaction (S6, M4, Q-S6-1 (a), Q-S6-4 (a),
+ * S7, Q-S7-3 (a), Q-S7-4 (a)). */
 typedef struct {
   const StoreTargetSnap *targets;
   uint32_t target_count;
   const StoreVectors *vecs;
   uint32_t law_cost; /* >= 1: writes checks.kind = 'law' rows under CHECKER_HASH */
   const unsigned char *root_hash; /* optional pre-retrieval codebase snapshot */
+  int dry_run;                    /* S7: ROLLBACK after txn_hook instead of COMMIT */
+  int check_root_first;           /* S7: verify root_hash before targets */
+  const char *verb;               /* optional verb override (NULL -> "rewrite") */
+  const StoreTxnDef *txn_defs;
+  uint32_t txn_def_count;
+  StoreTxnHook txn_hook;
+  void *txn_hook_ctx;
 } StoreRewriteOpts;
 
 /* Looks up (NS, NAME) in names. Sets *FOUND = 1 and writes HASH_OUT when

@@ -15,6 +15,7 @@
 #include "checker_hash.h"
 #include "db/db.h"
 #include "db/store.h"
+#include "db/txn.h"
 #include "front/check.h"
 #include "front/core.h"
 #include "front/front.h"
@@ -1602,6 +1603,398 @@ static void test_rewrite_with_mocks(const char *root, const char *db_path) {
   model_template_free(&te);
 }
 
+static int run_apply_txn_capture(const TxnApplyRequest *req,
+                                 const char *out_path, char *outbuf, size_t outcap) {
+  Arena a;
+  FILE *f;
+  size_t n = 0u;
+  int rc;
+  outbuf[0] = '\0';
+  f = fopen(out_path, "wb");
+  if (f == NULL) return -1;
+  arena_init(&a, TEST_ARENA_BYTES);
+  rc = txn_apply_run(req, &a, f);
+  arena_release(&a);
+  fclose(f);
+  f = fopen(out_path, "rb");
+  if (f != NULL) {
+    n = fread(outbuf, 1u, outcap - 1u, f);
+    fclose(f);
+  }
+  outbuf[n] = '\0';
+  return rc;
+}
+
+static int replace_first_cstr(const char *src, const char *needle, const char *repl,
+                              char *dst, size_t dst_cap) {
+  const char *p = strstr(src, needle);
+  size_t pre;
+  size_t nlen;
+  size_t rlen;
+  size_t tail;
+  if (p == NULL) return 0;
+  pre = (size_t)(p - src);
+  nlen = strlen(needle);
+  rlen = strlen(repl);
+  tail = strlen(p + nlen);
+  if (pre + rlen + tail + 1u > dst_cap) return 0;
+  memcpy(dst, src, pre);
+  memcpy(dst + pre, repl, rlen);
+  memcpy(dst + pre + rlen, p + nlen, tail + 1u);
+  return 1;
+}
+
+static int read_file_all(const char *path, char *buf, size_t cap, size_t *len_out) {
+  FILE *f = fopen(path, "rb");
+  size_t n;
+  if (f == NULL) return 0;
+  n = fread(buf, 1u, cap - 1u, f);
+  fclose(f);
+  buf[n] = '\0';
+  if (len_out != NULL) *len_out = n;
+  return 1;
+}
+
+static void test_txn_emit_and_apply(const char *root, const char *db_path) {
+  static const char BASE_PROG[] =
+      "def sz1 : Size := szS sz0\n"
+      "def sz2 : Size := szS sz1\n"
+      "def a0 : Code := codeAtom sz0\n"
+      "def a1 : Code := codeAtom sz1\n"
+      "def a2 : Code := codeAtom sz2\n"
+      "def target : Code := codeNode (codeNode a0 a1) a2\n"
+      "def wrap : Code := codeNode target a0\n"
+      "def lawL1 : Path Vec (embed target) (embed (codeNode a0 (codeNode a1 a2))) := fun (i : I) => embed target\n";
+  static const char PROP_GOOD[] = "def target : Code := codeNode a0 (codeNode a1 a2)\n";
+  static const char PROP_NOOP[] = "def target : Code := codeNode (codeNode a0 a1) a2\n";
+  char s7_db[512];
+  char out_path[512];
+  char txn_path1[512];
+  char txn_path2[512];
+  char txn_noop[512];
+  char p_embed[512];
+  char outbuf[8192];
+  char txn1[16384];
+  char txn2[16384];
+  char tampered[16384];
+  size_t txn1_len = 0u;
+  size_t txn2_len = 0u;
+  ModelTemplate te;
+  unsigned char model_hash[TREE_HASH_BYTES];
+  unsigned char root0[TREE_HASH_BYTES];
+  unsigned char root_now[TREE_HASH_BYTES];
+  unsigned char h_target0[TREE_HASH_BYTES];
+  unsigned char h_target1[TREE_HASH_BYTES];
+  unsigned char h_wrap1[TREE_HASH_BYTES];
+  unsigned char h_law1[TREE_HASH_BYTES];
+  unsigned char h_a0[TREE_HASH_BYTES];
+  unsigned char vec_buf[STORE_VEC_BYTES];
+  int16_t comps[EMBED_DIMS];
+  Arena arena;
+  DeclList decls;
+  Machine m;
+  Diag diag;
+  sqlite3 *db = NULL;
+  DbFault dbf = DB_FAULT_CORRUPT;
+  FILE *sink;
+  int found = 0;
+
+  snprintf(s7_db, sizeof s7_db, "%s.s7", db_path);
+  snprintf(out_path, sizeof out_path, "%s.s7.out", db_path);
+  snprintf(txn_path1, sizeof txn_path1, "%s.s7.1.txn", db_path);
+  snprintf(txn_path2, sizeof txn_path2, "%s.s7.2.txn", db_path);
+  snprintf(txn_noop, sizeof txn_noop, "%s.s7.noop.txn", db_path);
+  snprintf(p_embed, sizeof p_embed, "%s/models/coderankembed.prompt", root);
+  remove(s7_db);
+  remove(out_path);
+  remove(txn_path1);
+  remove(txn_path2);
+  remove(txn_noop);
+
+  check_cond(model_template_load(p_embed, &te) == MODEL_OK, "s7 embed template");
+  model_hash_compute(model_hash, MODEL_DEFAULT_EMBED_ID, te.bytes, te.len);
+
+  arena_init(&arena, TEST_ARENA_BYTES);
+  diag_init(&diag);
+  check_cond(front_load(&arena, "rw.lang", BASE_PROG, strlen(BASE_PROG), &decls, &diag)
+             && check_program(&arena, &decls, &m, &diag, CHECK_GUEST),
+             "s7 base program checks");
+  check_cond(db_open_fault(&db, s7_db, DB_OPEN_WRITE, &dbf) == DB_OK, "s7 open db");
+  sink = fopen("/dev/null", "wb");
+  check_cond(sink != NULL && store_add(db, "rw", &m, CHECKER_HASH, NULL, NULL, sink) == 0,
+             "s7 seed add");
+  if (sink != NULL) fclose(sink);
+  check_cond(store_lookup_name(db, "rw", "target", h_target0, &found) == SQLITE_OK && found
+             && store_lookup_name(db, "rw", "a0", h_a0, &found) == SQLITE_OK && found,
+             "s7 lookup base hashes");
+  memset(comps, 0, sizeof comps);
+  comps[0] = 20000;
+  embed_vec_pack(comps, vec_buf);
+  check_cond(store_vector_put(db, h_target0, model_hash, vec_buf) == SQLITE_OK,
+             "s7 seed target vector");
+  check_cond(store_root_hash(db, root0) == SQLITE_OK, "s7 base root hash");
+
+  /* 1. Dry-run --txn emit writes deterministic graft-lang/txn/v1 and leaves DB unchanged. */
+  {
+    RewriteRequest req;
+    int rrc1;
+    int rrc2;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_GOOD;
+    req.proposal_len = strlen(PROP_GOOD);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    req.txn_out_path = txn_path1;
+    rrc1 = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    req.txn_out_path = txn_path2;
+    rrc2 = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc1 == 0 && rrc2 == 0
+               && read_file_all(txn_path1, txn1, sizeof txn1, &txn1_len)
+               && read_file_all(txn_path2, txn2, sizeof txn2, &txn2_len)
+               && txn1_len == txn2_len && memcmp(txn1, txn2, txn1_len) == 0
+               && strstr(txn1, "{\"schema\":\"graft-lang/txn/v1\",\"checker_hash\":\"") == txn1
+               && store_root_hash(db, root_now) == SQLITE_OK
+               && memcmp(root_now, root0, TREE_HASH_BYTES) == 0,
+               "s7 --txn dry run deterministic bytes and DB unchanged");
+  }
+
+  /* 2. No-op proposal (0 repoints) refused with empty transaction and writes no file. */
+  {
+    RewriteRequest req;
+    FILE *probe;
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_NOOP;
+    req.proposal_len = strlen(PROP_NOOP);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    req.txn_out_path = txn_noop;
+    rrc = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    probe = fopen(txn_noop, "rb");
+    if (probe != NULL) fclose(probe);
+    check_cond(rrc == 1 && probe == NULL
+               && strstr(outbuf, "\"constraint\":\"empty transaction\"") != NULL
+               && strstr(outbuf, "\"kind\":\"txn\"") != NULL
+               && store_root_hash(db, root_now) == SQLITE_OK
+               && memcmp(root_now, root0, TREE_HASH_BYTES) == 0,
+               "s7 --txn refuses 0-repoint rewrite with empty transaction");
+  }
+
+  /* 3. Malformed, truncated, schema, checker_hash, empty repoints, claim mismatch,
+   *    law verdict, law failure, type failure, and TOCTOU rollbacks. */
+  {
+    TxnApplyRequest areq;
+    int arc;
+
+    /* Malformed JSON */
+    memset(&areq, 0, sizeof areq);
+    areq.db = db;
+    areq.txn_path = "bad.txn";
+    areq.txn_bytes = "{not json}";
+    areq.txn_len = strlen(areq.txn_bytes);
+    areq.mode = CHECK_GUEST;
+    areq.checker_hash = CHECKER_HASH;
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"malformed\"") != NULL
+               && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+               "s7 apply-txn refuses malformed JSON");
+
+    /* Truncated JSON (cut mid-document) */
+    areq.txn_bytes = txn1;
+    areq.txn_len = txn1_len / 2u;
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"truncated\"") != NULL
+               && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+               "s7 apply-txn refuses truncated JSON");
+
+    /* Empty input is truncated */
+    areq.txn_bytes = "";
+    areq.txn_len = 0u;
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"truncated\"") != NULL
+               && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+               "s7 apply-txn refuses empty input as truncated");
+
+    /* Wrong schema */
+    check_cond(replace_first_cstr(txn1, "graft-lang/txn/v1", "graft-lang/txn/v2",
+                                  tampered, sizeof tampered), "s7 tamper schema");
+    areq.txn_bytes = tampered;
+    areq.txn_len = strlen(tampered);
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"schema\"") != NULL
+               && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+               "s7 apply-txn refuses unknown schema");
+
+    /* Wrong checker_hash */
+    {
+      const char *ch_pos = strstr(txn1, "\"checker_hash\":\"");
+      check_cond(ch_pos != NULL, "s7 locate checker_hash");
+      memcpy(tampered, txn1, txn1_len + 1u);
+      if (ch_pos != NULL) {
+        size_t off = (size_t)(ch_pos - txn1) + 16u;
+        tampered[off] = tampered[off] == '0' ? '1' : '0';
+      }
+      areq.txn_bytes = tampered;
+      areq.txn_len = txn1_len;
+      arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+      check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"checker hash\"") != NULL
+                 && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+                 "s7 apply-txn refuses mismatched checker_hash");
+    }
+
+    /* Empty repoints array */
+    {
+      const char *rp_start = strstr(txn1, "\"repoints\":[");
+      const char *rp_end = rp_start != NULL ? strstr(rp_start, "],\"post_root\"") : NULL;
+      check_cond(rp_start != NULL && rp_end != NULL, "s7 locate repoints");
+      if (rp_start != NULL && rp_end != NULL) {
+        size_t pre = (size_t)(rp_start - txn1) + 12u;
+        memcpy(tampered, txn1, pre);
+        strcpy(tampered + pre, rp_end);
+        areq.txn_bytes = tampered;
+        areq.txn_len = strlen(tampered);
+        arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+        check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"empty transaction\"") != NULL
+                   && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+                   "s7 apply-txn refuses 0-repoint document");
+      }
+    }
+
+    /* Claim mismatch on post_root */
+    {
+      const char *pr_pos = strstr(txn1, "\"post_root\":\"");
+      check_cond(pr_pos != NULL, "s7 locate post_root");
+      memcpy(tampered, txn1, txn1_len + 1u);
+      if (pr_pos != NULL) {
+        size_t off = (size_t)(pr_pos - txn1) + 13u;
+        tampered[off] = tampered[off] == '0' ? '1' : '0';
+      }
+      areq.txn_bytes = tampered;
+      areq.txn_len = txn1_len;
+      arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+      check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"claim mismatch\"") != NULL
+                 && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+                 "s7 apply-txn refuses post_root claim mismatch");
+    }
+
+    /* Claim mismatch on counts */
+    check_cond(replace_first_cstr(txn1, "\"repointed\":", "\"repointed\":9",
+                                  tampered, sizeof tampered), "s7 tamper counts");
+    areq.txn_bytes = tampered;
+    areq.txn_len = strlen(tampered);
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"claim mismatch\"") != NULL
+               && strstr(outbuf, "\"kind\":\"txn\"") != NULL,
+               "s7 apply-txn refuses counts claim mismatch");
+
+    /* Tampered law verdict */
+    check_cond(replace_first_cstr(txn1, "\"verdict\":\"ok\"", "\"verdict\":\"fail\"",
+                                  tampered, sizeof tampered), "s7 tamper verdict");
+    areq.txn_bytes = tampered;
+    areq.txn_len = strlen(tampered);
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"kind\":\"law\"") != NULL,
+               "s7 apply-txn refuses non-ok law verdict");
+
+    /* Tampered def text breaking dependent law lawL1 */
+    check_cond(replace_first_cstr(txn1, "codeNode a0 (codeNode a1 a2)", "codeAtom sz2",
+                                  tampered, sizeof tampered), "s7 tamper def for law");
+    areq.txn_bytes = tampered;
+    areq.txn_len = strlen(tampered);
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"name\":\"lawL1\"") != NULL
+               && strstr(outbuf, "\"kind\":\"law\"") != NULL,
+               "s7 apply-txn rolls back on dependent law violation");
+
+    /* Tampered def text breaking type constraint */
+    check_cond(replace_first_cstr(txn1, "def target : Code := codeNode a0 (codeNode a1 a2)",
+                                  "def target : Size := sz0",
+                                  tampered, sizeof tampered), "s7 tamper def for type");
+    areq.txn_bytes = tampered;
+    areq.txn_len = strlen(tampered);
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 1 && strstr(outbuf, "\"kind\":\"type constraint\"") != NULL,
+               "s7 apply-txn rolls back on type-breaking def");
+
+    /* DB untouched after all 10 refusals */
+    check_cond(store_root_hash(db, root_now) == SQLITE_OK
+               && memcmp(root_now, root0, TREE_HASH_BYTES) == 0,
+               "s7 DB root unchanged after all apply-txn refusals");
+
+    /* TOCTOU stale codebase via before_commit */
+    {
+      StaleHookCtx hctx;
+      hctx.ns = "rw";
+      hctx.name = "target";
+      memcpy(hctx.alt_hash, h_a0, TREE_HASH_BYTES);
+      areq.txn_bytes = txn1;
+      areq.txn_len = txn1_len;
+      areq.before_commit = mutate_target_hook;
+      areq.before_commit_ctx = &hctx;
+      arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+      check_cond(arc == 1 && strstr(outbuf, "\"constraint\":\"stale codebase\"") != NULL
+                 && strstr(outbuf, "\"kind\":\"db\"") != NULL,
+                 "s7 apply-txn TOCTOU detects stale codebase inside BEGIN IMMEDIATE");
+      memcpy(hctx.alt_hash, h_target0, TREE_HASH_BYTES);
+      check_cond(mutate_target_hook(&hctx, db) == 0, "s7 restore target after TOCTOU");
+    }
+
+    /* 4. Valid apply-txn commits atomically with law rows and matches claimed post_root. */
+    areq.txn_bytes = txn1;
+    areq.txn_len = txn1_len;
+    areq.before_commit = NULL;
+    areq.before_commit_ctx = NULL;
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    check_cond(arc == 0
+               && strstr(outbuf, "\"verb\":\"apply-txn\"") != NULL
+               && strstr(outbuf, "\"laws\":") != NULL
+               && store_lookup_name(db, "rw", "target", h_target1, &found) == SQLITE_OK && found
+               && memcmp(h_target1, h_target0, TREE_HASH_BYTES) != 0
+               && query_law_ok(db, h_target1)
+               && store_lookup_name(db, "rw", "wrap", h_wrap1, &found) == SQLITE_OK && found
+               && query_law_ok(db, h_wrap1)
+               && store_lookup_name(db, "rw", "lawL1", h_law1, &found) == SQLITE_OK && found
+               && query_law_ok(db, h_law1),
+               "s7 apply-txn commits atomically with law rows");
+
+    /* 5. Replay / second apply of the same document faults stale codebase and leaves DB unchanged. */
+    check_cond(store_root_hash(db, root_now) == SQLITE_OK
+               && memcmp(root_now, root0, TREE_HASH_BYTES) != 0,
+               "s7 post-apply root differs from base root");
+    arc = run_apply_txn_capture(&areq, out_path, outbuf, sizeof outbuf);
+    {
+      unsigned char root_after_replay[TREE_HASH_BYTES];
+      check_cond(arc == 1
+                 && strstr(outbuf, "\"constraint\":\"stale codebase\"") != NULL
+                 && strstr(outbuf, "\"kind\":\"db\"") != NULL
+                 && store_root_hash(db, root_after_replay) == SQLITE_OK
+                 && memcmp(root_after_replay, root_now, TREE_HASH_BYTES) == 0,
+                 "s7 second apply-txn faults stale codebase with DB unchanged");
+    }
+  }
+
+  db_close(db);
+  remove(s7_db);
+  remove(out_path);
+  remove(txn_path1);
+  remove(txn_path2);
+  remove(txn_noop);
+  arena_release(&arena);
+  model_template_free(&te);
+}
+
 int main(int argc, char **argv) {
   const char *root;
   const char *db_path;
@@ -1617,6 +2010,7 @@ int main(int argc, char **argv) {
   test_review_regressions();
   test_vectors_store_and_embed_lookup(root, db_path);
   test_rewrite_with_mocks(root, db_path);
+  test_txn_emit_and_apply(root, db_path);
   printf("modeltool: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;
 }

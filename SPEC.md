@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S6 (milestones M0 and M1 complete: slices S0 to S6).
+Status: draft at slice S7 (milestones M0 and M1 complete; M2 started with S7 T1 run targets).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -192,21 +192,40 @@ value. These modules require the Wasm multi-value extension. Entries with
 only `Nat` inputs return one `i64`.
 
 Per `design/DESIGN.md` section 5 and reading M6 (`docs/PLAN.md` section 8),
-slices S7 to S9 implement five targets:
+slices S7 to S9 implement five targets (T1 targets `--wasm`, `--esm` and
+`--txn` implemented in S7 under `Q-S7-1` to `Q-S7-4` all (a)):
 
-- T1 `--wasm`: WebAssembly 1.0 plus multi-value, with no runtime traps; `embed`
-  vectors and `apply` candidates enter as inputs or host imports.
-- T1 `--esm`: JS ES module using `BigInt` words with zero `throw`
-  statements.
-- T1 `--txn`: one JSON transaction document carrying new definition hashes,
-  name repoints, codebase root hash and check counts; `langc` applies it
-  atomically to `graft.db` (M4).
+- T1 `--wasm`: `langc [--kit] build PROG [--wasm] -o OUT [--runtime]`
+  (default when target flag omitted); WebAssembly 1.0 plus multi-value, with
+  no runtime traps; `embed` vectors and `apply` candidates enter as inputs or
+  host imports; gated by `wasm-validate` and `build/notraptool`.
+- T1 `--esm`: `langc [--kit] build PROG --esm -o OUT` (`src/esm.{c,h}`,
+  `Q-S7-1 (a)`, `Q-S7-2 (a)`); standalone JS ES module using 64-bit unsigned
+  `BigInt` words with zero `throw` statements, matching Wasm `Flag` ABI
+  (`[status, value]` BigInt arrays for entries with a `Flag` parameter, one
+  BigInt for other entries, string export names `export { nl_eK as "NAME" }`),
+  total `nl_div` (`d === 0n ? x : x / d`) and `nl_mod`
+  (`d === 0n ? 0n : x % d`), `nl_load` (`?? 0n`), and bound-checked `nl_store`
+  (`0n <= i && i < nl_cap`); gated by `build/esmtool`, `rg` no-`throw` scan
+  and `test/run-esm.mjs` on the 3-way differential grid.
+- T1 `--txn`: `langc [--kit] rewrite DB FILE --query NAME --k N ... --txn OUT`
+  and `langc [--kit] apply-txn DB TXN` (`src/db/txn.{c,h}`, `Q-S7-3 (a)`,
+  `Q-S7-4 (a)`, R1 / E-2, M4); dry-run `rewrite` writes one deterministic JSON
+  transaction document of schema `graft-lang/txn/v1` (fixed key order:
+  `schema`, `checker_hash`, `namespace`, `base_root`, `targets`, `defs`,
+  `new_hashes`, `repoints`, `post_root`, `counts`, `laws`) and runs `ROLLBACK`
+  leaving `DB` unchanged; `apply-txn` parses with a total integer-only JSON
+  reader, checks `schema` and `checker_hash`, model-free re-checks `defs`
+  against the `export_text` context, verifies all derived claims before
+  `COMMIT`, or rolls back with a typed fault (`"txn"`, `"db"`, `"law"`,
+  `"type constraint"` or `"definition"`). `build --txn` is refused with a
+  typed `USAGE` fault.
 - T2 `--riscv`: static RV64IM ELF64 for SP1 v6.3.1 with its six pinned
   syscalls (`Q-S1-7 (a)`), running deterministic hashing, `top_k` over stored
-  vectors and the fill boundary check with model outputs as witnesses.
+  vectors and the fill boundary check with model outputs as witnesses (S8).
 - T2 `--evm`: chain-agnostic EVM anchor bytecode (`Q-S1-8 (a)`) with
   fixed-size storage slots anchoring codebase root hashes and name repoints
-  and total ABI error return data.
+  and total ABI error return data (S9).
 
 | Type | Encoding |
 |---|---|
@@ -340,7 +359,18 @@ WebFetch on 2026-12-08 under `Q-S1-10 (a)`):
   (`'term'` or `'equiv'`), `refs`, `names`,
   `checks` (`'typed'` and `'law'` under `CHECKER_HASH`), optional `vectors` and
   one `txlog` row (`"verb":"rewrite"`), or rolls back completely with one JSON
-  fault line (`definition`, `law`, `type constraint`, `db` or `model`).
+  fault line (`definition`, `law`, `type constraint`, `db`, `model` or `txn`).
+  With `--txn OUT` (S7, `Q-S7-3 (a)`), `rewrite` runs the same transaction in
+  dry-run mode, writes one deterministic `graft-lang/txn/v1` JSON document
+  (refusing 0-repoint rewrites with `"kind":"txn"`, `"constraint":"empty
+  transaction"`), and executes `ROLLBACK` leaving `DB` unchanged.
+  `langc [--kit] apply-txn DB TXN` (S7, `Q-S7-4 (a)`, `src/db/txn.{c,h}`)
+  parses `TXN` with a total integer-only JSON reader (depth cap 32, size cap
+  4 MiB, item cap 65536), verifies `schema`, `checker_hash == CHECKER_HASH`,
+  `base_root`, model-free `export_text` context plus `defs` type-check, and
+  derived `new_hashes`, `repoints`, `post_root` and `counts` inside
+  `BEGIN IMMEDIATE` before `COMMIT` (or rolls back with `"txn"`, `"db"` /
+  `"stale codebase"`, `"law"`, `"type constraint"` or `"definition"`).
   `make check` uses only deterministic fault-injected shims (`build/modeltool`);
   a live Ollama smoke test is optional and manual.
 
@@ -362,28 +392,36 @@ The facts from `probe/CAPABILITY.md` that set the design:
   every open (SQLite section; O17).
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
-`build/fronttool`, `build/pathtool`, `build/notraptool`, `build/storetool`,
-`build/modeltool` and `build/checkerhashtool`): 33 examples check (including
-guest `examples/base-signature.lang`, guest `examples/laws-s6.lang` and kit
-`examples/sim-bounds.lang`), 16 parse refusals, 147 check refusals (including
-S6 unproved L5 equivalence rows `s6-unproved-equiv.lang` and
-`s6-axiom-equiv.lang`), 8 kit-only refusals, 130 evals, 33 IR lowerings, 6 IR
-refusals (including `test/ir/base-sim.lang`), 2 golden IR lowerings, 3 notrap
-module checks, 10 notrap bad rows, 12 spine evals, 36 Wasm modules pass
-`wasm-validate`, `build/notraptool` and `wasm-objdump -x`, 2332 differential
-cases compare Wasm against `langc eval` with 0 mismatches and 0 traps, the
-SQLite probe passes, 25 store checks pass (15 S3 store checks including host
-top-`k` tie-break order, S4 guest/kit `export` -> `add` round-trip, S5
-`src/model/` R1 static scan, S5 pinned template hashes, `build/modeltool` with
-109 deterministic fault-injection and atomic rewrite checks, S5 CLI `eval --db`
-/ `add --embed-url`, S6 `equiv` kind classification and `export` -> `add`
-round-trip, S6 CLI `rewrite` commit + `law` checks + post-rewrite `export` ->
-`add` hash stability, S6 `rewrite` refusals and rollbacks including law
-violation and `block-txlog`, S6 L4 sequential vs composed `rewrite` `txlog`
-chain, and S6 `src/db/` R1 static scan), a dash scan forbids U+2013 and U+2014
-outside `design/DESIGN.md`, and review, domain and path regressions pass. There
-is no axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in
-a program. S7 adds the JS no-`throw` scan.
+`build/fronttool`, `build/pathtool`, `build/notraptool`, `build/esmtool`,
+`build/storetool`, `build/modeltool` and `build/checkerhashtool`): TinyCC
+`-Wall -Werror` and Clang `-Wall -Wextra -Wswitch-enum -Werror` clean across
+all 9 targets; 33 examples check (including guest `examples/base-signature.lang`,
+guest `examples/laws-s6.lang` and kit `examples/sim-bounds.lang`), 16 parse
+refusals, 147 check refusals (including S6 unproved L5 equivalence rows
+`s6-unproved-equiv.lang` and `s6-axiom-equiv.lang`), 8 kit-only refusals, 130
+evals, 33 IR lowerings, 6 IR refusals (including `test/ir/base-sim.lang`), 2
+golden IR lowerings, 3 notrap module checks, 10 notrap bad rows, 13 ESM bad
+rows, 12 spine evals, 36 Wasm modules pass `wasm-validate`, `build/notraptool`
+and `wasm-objdump -x` (with explicit `--wasm` byte-identical to `-o`), 36 ESM
+modules pass `build/esmtool` and `rg` no-`throw` scans (with Flag ABI shape
+verified), 2332 three-way differential cases compare `langc eval`, Wasm and
+ESM with 0 mismatches, 0 traps and 0 throws, the SQLite probe passes, 29 store
+checks pass (15 S3 store checks including host top-`k` tie-break order, S4
+guest/kit `export` -> `add` round-trip, S5 `src/model/` R1 static scan, S5
+pinned template hashes, `build/modeltool` with 143 deterministic fault-injection,
+atomic rewrite and `--txn`/`apply-txn` checks, S5 CLI `eval --db` / `add
+--embed-url`, S6 `equiv` kind classification and `export` -> `add` round-trip,
+S6 CLI `rewrite` commit + `law` checks + post-rewrite `export` -> `add` hash
+stability, S6 `rewrite` refusals and rollbacks including law violation and
+`block-txlog`, S6 L4 sequential vs composed `rewrite` `txlog` chain, S6
+`src/db/` R1 static scan covering `src/db/txn.c`, S7 `--txn` dry-run emit +
+`apply-txn` commit matching direct `rewrite`, S7 replay stale-codebase and
+0-repoint refusals, S7 `apply-txn` rollbacks across malformed, truncated,
+schema, checker hash, empty repoints, claim mismatch and law violation, and S7
+target backend R1 static scan over `src/wasm.c` and `src/esm.c`), a dash scan
+forbids U+2013 and U+2014 outside `design/DESIGN.md`, and review, domain and
+path regressions pass. There is no axiom report because kit rule R2
+(`REFUSE_AXIOM`) refuses every axiom in a program.
 
 ## 9. Open items
 
@@ -482,8 +520,9 @@ O20 records the host CLI gap found by the probe.
   subcommands. Probe-forced (`probe/CAPABILITY.md` sections 1, 2 and 5):
   `langc` accepted one file only, rejected `import` and `--json`, and output
   text or Wasm only. Database verbs (`add`, `rename`, `export`, `query`) are
-  implemented in S3; target and agent verbs come in S7 to S9 (`--esm`,
-  `--txn`, `--riscv`, `--evm`) and S10 (`fmt`, `check --json`, `mcp`).
+  implemented in S3; S7 implemented T1 targets (`--wasm`, `--esm`, `--txn` and
+  `apply-txn`); T2 proof forms come in S8 (`--riscv`) and S9 (`--evm`), and
+  agent verbs come in S10 (`fmt`, `check --json`, `mcp`).
 - O21 (`Q-S4-2`). Law L1 on the HIT `Code` for `embed`, `mu` and `top_k`.
   RULED 2026-12-09 (USER): (a) `Vec` and `Real` get total builtin set
   proofs (`vecIsSet`, `realIsSet`: finite data with decidable equality);
@@ -494,6 +533,11 @@ O20 records the host CLI gap found by the probe.
   classification, L4 composition scope and atomic `rewrite` CLI. RULED
   2026-12-10 (USER): all (a), with defaults D1 to D3 (`docs/PLAN.md` sections
   1 and 11). Implemented in S6.
+- O23 (`Q-S7-1` to `Q-S7-4`). S7 T1 run targets `--wasm`, `--esm` (Flag ABI,
+  total DIV/MOD, heap bounds, `build/esmtool`) and `--txn` / `apply-txn`
+  (`graft-lang/txn/v1` schema, full model-free re-derive, `"txn"` faults).
+  RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 8 and 11).
+  Implemented in S7.
 
 ## 10. Milestones
 
@@ -504,16 +548,16 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M1 complete, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2 `fb52e86`)
-and M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 staged) are complete. S6
-ruled `Q-S6-1` to `Q-S6-4` all (a) with defaults D1 to D3, added `meaningCode`,
-`embedMeaning`, `muRange` and `rewriteMeaning` to `domain/domain.lang`, added
-the L1 to L5 guest suite `examples/laws-s6.lang` and L5 refusal rows, added
-`defs.kind = 'equiv'` classification and `export` -> `add` round-trip, added
-`checks.kind = 'law'` rows and `STORE_KIND_LAW` (`"law"`), added host top-`k`
-over stored vectors (`store_topk_vectors`), public `apply_splice`, atomic
-`store_rewrite` with in-transaction TOCTOU target re-verification and
-`model_rewrite_run` (`src/model/rewrite.{c,h}`), wired `langc [--kit] rewrite`
-in `src/main.c`, and gated everything with 25 store checks including 109
-`build/modeltool` checks (0 failures). Milestone M2 starts with S7 (`--wasm`
-no-trap, `--esm` no-`throw`, `--txn` JSON transaction and differential gate).
+Status (M2 S7 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+`fb52e86`) and M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) are
+complete. S7 starts milestone M2 under rulings `Q-S7-1` to `Q-S7-4` (all (a)):
+explicit `--wasm` target flag on `langc build`, `--esm` standalone BigInt ES
+module backend (`src/esm.{c,h}`, `test/esmtool.c`, `test/run-esm.mjs`, 13 bad
+rows in `test/esm/bad/`, 36 valid modules with 0 `throw` tokens and 2332
+3-way differential cases with 0 mismatches), and `--txn` / `apply-txn`
+deterministic `graft-lang/txn/v1` JSON transactions (`src/db/txn.{c,h}`,
+dry-run `store_rewrite` seam, total integer-only JSON reader, model-free full
+re-derive and claim verification, 29 store checks including 143
+`build/modeltool` checks and R1 scans across `src/db/`, `src/model/`,
+`src/wasm.c` and `src/esm.c`). S8 (`--riscv` static RV64IM ELF64 for SP1
+v6.3.1) is next.

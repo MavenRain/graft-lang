@@ -165,6 +165,47 @@ Q-S6-4 on 2026-12-10 (S6 STEP 1, one dialog).
   and `meaningCode` go into `domain/domain.lang`; the checker hash moves and
   gate row 12 re-checks stored definitions.
 
+### The S7 rulings
+
+The USER accepted S6 commit `012fd9c` (tree `9822ae4a`, S6 plus a review delta
+of 8 files, 109 `modeltool` checks) as the S7 baseline, and ruled Q-S7-1 to
+Q-S7-4 on 2026-12-10 (S7 STEP 1, one dialog).
+
+- Q-S7-1 (a). `--wasm` and `--esm` CLI and Flag ABI. `langc build PROG [--wasm
+  | --esm] -o OUT [--runtime]`; `--wasm` is the explicit default preserving
+  `build PROG -o OUT`; `--wasm` with `--esm` and `--runtime` with `--esm` are
+  refused with a typed `USAGE` fault. In `--esm`, entries with a `Flag`
+  parameter return `[status, value]` BigInt arrays (a `Flag` argument >= 2
+  returns `[1n, 0n]` without running the body), matching `wasm.c` `entry_pair`;
+  other entries return one BigInt; non-identifier names keep string export
+  names `export { nl_eK as "NAME" }`.
+- Q-S7-2 (a). ESM total arithmetic and heap bounds. `nl_div` returns `x` on
+  `d === 0n` (`d === 0n ? x : x / d`) and `nl_mod` returns `0n` on `d === 0n`
+  (`d === 0n ? 0n : x % d`), mirroring `wasm.c` `b | (b == 0)`. `nl_load`
+  uses `?? 0n`, and `nl_store` bound-checks against `nl_cap`. `build/esmtool`
+  enforces these exact guard forms and refuses all 13 bad rows in
+  `test/esm/bad/`.
+- Q-S7-3 (a). `--txn` CLI and schema. `langc [--kit] rewrite DB FILE --query
+  NAME --k N ... --txn OUT` performs a dry run in `store_rewrite` (`ROLLBACK`
+  instead of `COMMIT`), emits one deterministic JSON transaction document of
+  schema `graft-lang/txn/v1`, and leaves `DB` unchanged. A new verb `langc
+  [--kit] apply-txn DB TXN` applies a transaction document. `build --txn` is
+  refused with a typed `USAGE` fault. Fixed top-level key order: `schema`,
+  `checker_hash`, `namespace`, `base_root`, `targets` (`name`, `hash`), `defs`
+  (`name`, canonical `text`), `new_hashes`, `repoints` (`name`, `old`, `new`),
+  `post_root`, `counts`, `laws`.
+- Q-S7-4 (a). `apply-txn` full re-derive and faults. `apply-txn` parses the
+  document with a total integer-only JSON reader in `src/db/txn.c`, checks
+  `schema` and `checker_hash == CHECKER_HASH`, refuses 0-repoint documents,
+  model-free re-checks `defs` against the `export_text` context, runs atomic
+  `store_rewrite` with document `targets`, `base_root` and `law_cost`, and
+  verifies that derived `new_hashes`, `repoints`, `post_root` and `counts`
+  equal the document claims before `COMMIT`. L2 is recorded as a claim in
+  `laws`. New fault kind `"txn"` carries constraints `malformed`, `truncated`,
+  `schema`, `checker hash`, `claim mismatch` and `empty transaction`; stale
+  codebase root reuses `"db"` / `"stale codebase"` (so a second apply of the
+  same document faults stale); law failure uses `"law"`.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -385,15 +426,16 @@ Laws (draft, checked in S6):
 
 ## 8. Targets (T1 and T2)
 
-The seed kit accepts `langc build PROG -o OUT [--runtime]` for Wasm only.
-Slices S7 to S9 add one CLI flag for each selected target below (draft CLI
-shape). Not selected: Native C99 unit, Lean 4 export.
+The seed kit accepted `langc build PROG -o OUT [--runtime]` for Wasm only.
+Slice S7 implements the three T1 run targets (`Q-S7-1` to `Q-S7-4` all (a));
+slices S8 and S9 add the two T2 proof forms. Not selected: Native C99 unit,
+Lean 4 export.
 
-| Group | Target | CLI flag | Form (T1, T2 and M6) | Gate row (draft) |
+| Group | Target | CLI flag | Form (T1, T2 and M6) | Gate row |
 |---|---|---|---|---|
-| T1 | Wasm module | `--wasm` | Kit Wasm writer with no trap opcodes; `embed` and `apply` are inputs or host imports; runs in Cloudflare Workers behind x402 | No-trap opcode scan; differential grid, 0 mismatches |
-| T1 | JS ES module | `--esm` | Port of `notary-lang` S5 emitter with `BigInt` words and no `throw`; runs in Node, Workers and browsers | No-`throw` scan; Node matches Wasm and eval on the grid |
-| T1 | JSON transaction | `--txn` | One JSON document of new definition hashes and name repoints; `langc` applies it atomically; no off-host execution | Schema check; replay matches eval and DB state |
+| T1 | Wasm module | `build --wasm -o OUT` | Kit Wasm writer with no trap opcodes (default when flag omitted); `embed` and `apply` are inputs or host imports | `wasm-validate` + `notraptool` scan; 3-way differential grid, 0 mismatches |
+| T1 | JS ES module | `build --esm -o OUT` | Port of `notary-lang` S5 emitter with `BigInt` words, matching `Flag` ABI, guarded `div`/`mod` and heap bounds, and zero `throw` | `esmtool` + `rg` no-`throw` scan; 13 bad rows; Node matches Wasm and eval on the grid |
+| T1 | JSON transaction | `rewrite ... --txn OUT` + `apply-txn DB TXN` | Deterministic `graft-lang/txn/v1` document emitted by dry-run `rewrite`; `apply-txn` parses totally, re-derives and commits atomically or rolls back | Schema, replay, idempotence, rollback and R1 static scans |
 | T2 | RISC-V zkVM ELF | `--riscv` | Deterministic rewrite core (hashing, `top_k` over stored vectors, fill boundary check) as a zkVM guest (ABI ruled in Q-S1-7) | Emulator matches eval on the grid; instruction allowlist |
 | T2 | EVM bytecode | `--evm` | Contract anchoring codebase root hashes and name repoints on chain (`tcc-evm-anchor` precedent; shape ruled in Q-S1-8) | EVM test suite passes (skips cleanly if `evm` absent) |
 
@@ -598,3 +640,37 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   `BEGIN IMMEDIATE`; fault names outside top-`k` as `"kind":"definition"`,
   constraint `not retrieved`. (b) Single `--snippet`/`--phi-off`/`--phi-len`
   flags or live query embedding.
+- Q-S7-1. RULED 2026-12-10 (USER): (a).
+  (section 8, `--wasm` / `--esm` CLI and Flag ABI). (a) `langc build PROG
+  [--wasm | --esm] -o OUT [--runtime]` (`--wasm` explicit default; refuse
+  `--wasm` with `--esm` and `--runtime` with `--esm`); Flag-param entries
+  return `[status, value]` BigInt arrays matching `wasm.c` `entry_pair`,
+  other entries return one BigInt, and non-identifier names keep string export
+  names `export { nl_eK as "NAME" }`. (b) Always return `[status, value]` for
+  every ESM entry, or take `--esm OUT` without `-o`.
+- Q-S7-2. RULED 2026-12-10 (USER): (a).
+  (section 8, ESM total arithmetic and heap bounds). (a) DIV by 0 returns the
+  dividend (`d === 0n ? x : x / d`) and MOD by 0 returns `0n`
+  (`d === 0n ? 0n : x % d`), mirroring `wasm.c` `b | (b == 0)`; `nl_load`
+  uses `?? 0n` and `nl_store` bound-checks against `nl_cap`; update
+  `build/esmtool` guard matchers accordingly. (b) Return `0n` for both DIV and
+  MOD by 0 and leave heap accesses unchecked.
+- Q-S7-3. RULED 2026-12-10 (USER): (a).
+  (section 8, `--txn` CLI and schema). (a) `langc [--kit] rewrite DB FILE
+  --query NAME --k N ... --txn OUT` performs a dry-run `ROLLBACK` and writes
+  one deterministic `graft-lang/txn/v1` JSON document with fixed key order
+  `schema`, `checker_hash`, `namespace`, `base_root`, `targets`, `defs`,
+  `new_hashes`, `repoints`, `post_root`, `counts`, `laws`; new verb `langc
+  [--kit] apply-txn DB TXN` applies it; `build --txn` is refused with a typed
+  fault. (b) Emit canonical tree blobs instead of source texts, or overload
+  `build --txn`.
+- Q-S7-4. RULED 2026-12-10 (USER): (a).
+  (section 8, `apply-txn` verification and faults). (a) Full model-free
+  re-derive (total JSON parse in `src/db/`, schema and `checker_hash` checks,
+  `export_text` context re-check, atomic `store_rewrite` comparing derived
+  hashes, repoints, post root and counts against document claims before
+  `COMMIT`, L2 recorded as a claim, 0-repoint docs refused); new fault kind
+  `"txn"` (`malformed`, `truncated`, `schema`, `checker hash`, `claim
+  mismatch`, `empty transaction`), stale root reuses `"db"` / `"stale
+  codebase"` (second apply faults stale), law failure uses `"law"`. (b) Trust
+  document hashes without re-checking.

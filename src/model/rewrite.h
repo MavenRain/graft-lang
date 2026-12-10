@@ -33,6 +33,8 @@ typedef struct {
   const char *embed_url;
   const char *embed_model;
   const char *embed_template;
+  /* Optional S7 dry-run JSON transaction output path (M4, Q-S7-3 (a)). */
+  const char *txn_out_path;
   /* Optional hook invoked right before store_rewrite (for TOCTOU testing). */
   int (*before_commit)(void *ctx, sqlite3 *db);
   void *before_commit_ctx;
