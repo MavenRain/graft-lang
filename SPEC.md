@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S4 (milestone M0 complete; M1 slices S3 and S4 complete).
+Status: draft at slice S5 (milestone M0 complete; M1 slices S3 to S5 complete).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -145,7 +145,7 @@ host models.
 | Operation | Type | Meaning (design section) |
 |---|---|---|
 | `mu` | `Code -> Meaning` | Core denotation fold (`makeMeaning (codeNorm c)`); `codeAssoc` case is `refl` (section 2, Semantic domain; ruled `Q-S1-1 (a)`, `Q-S4-2 (a)`) |
-| `embed` | `Code -> Vec` | `embedNorm (codeNorm c)`: deterministic SHA-256 M1 stub over assoc-normal-form tokens in S4 (768 x `int16`, `codeAssoc` case `refl`); S5 binds stored CodeRankEmbed vectors under `(def_hash, model_hash)` (section 2, Semantic domain; section 3; ruled M1, `Q-S4-2 (a)`) |
+| `embed` | `Code -> Vec` | `embedNorm (codeNorm c)`: reads stored CodeRankEmbed vectors (`vectors(def_hash, model_hash)`) via read-only `Machine.embed_lookup` in store-backed `eval --db`, falling back to the deterministic SHA-256 M1 stub when unbound or absent (`check` keeps lookup NULL; `codeAssoc` case `refl`; section 2, Semantic domain; section 3; ruled M1, `Q-S4-2 (a)`, `Q-S5-1 (a)`) |
 | `sim` | `Vec -> Vec -> Real` | Exact 64-bit integer dot product over 768 `int16` components (`\|sim\| <= 768 * 2^30 < 2^40`, no float on any target; section 2, Semantic domain; ruled M3, `Q-S4-1 (a)`) |
 | `range` | `Codebase -> FreeMon Code` | Cell-monad collection of definitions in a codebase (`cbEntries`); guest mode refuses kit `List` with `REFUSE_CELL` (section 2, Retrieval; ruled `Q-S4-1 (a)`) |
 | `top_k` | `(k : Size) -> (Code -> Real) -> FreeMon Code -> TopK k` | Statically bounded top-`k` selection (`TopK : Size -> Type 0`, `topKItems`, `topKLen`), sorted by descending `Real` score and ascending assoc-normal-form SHA-256 hash tie-break (section 2, Retrieval; ruled `Q-S1-5 (a)`, M3, `Q-S4-1 (a)`, `Q-S4-2 (a)`) |
@@ -292,8 +292,35 @@ WebFetch on 2026-12-08 under `Q-S1-10 (a)`):
   relevant code`).
 - Apply (M2): `hf.co/Kortix/FastApply-1.5B-v1.0_GGUF:Q8_0` (1.6 GB, license
   `apache-2.0`, `qwen2`, 32768 context, `<updated-code>` output tags).
-- Transport (M7): local Ollama HTTP endpoint via fault-injected net shims
-  in S5; transport failure is a typed value, never a runtime crash.
+- Transport (M7): local plain-HTTP/1.1 Ollama client (`src/model/http.{c,h}`)
+  with an in-process `NetOps` shim table (`sh_getaddrinfo`, `sh_socket`,
+  `sh_connect`, `sh_getsockopt`, `sh_poll`, `sh_recv`, `sh_send`, `sh_close`),
+  fixed loop bounds, monotonic deadlines, 4 MiB response cap,
+  `SO_NOSIGPIPE`/`MSG_NOSIGNAL` and typed `ModelFault` enum (zero `abort`,
+  `exit`, `_Exit`, `assert`, `float` or `double` in `src/model/`).
+- Prompt templates (ruling `Q-S5-1 (a)`): pinned files
+  `models/coderankembed.prompt` (59 bytes) and `models/fastapply.prompt`
+  (596 bytes), hashes in `PIN`. `model_hash` uses domain tag
+  `graft-lang/model-hash/v1` over model id bytes, one NUL byte and template
+  bytes. Embed input is capped at 2046 bytes on a UTF-8 boundary (sound bound
+  for the 2048-token local context with 2 special tokens). JSON embedding
+  vectors decode in exact integer arithmetic (refusing `NaN`, `Infinity`,
+  non-numbers and length != 768), L2-normalize without float and quantize to
+  768 signed `int16` lanes packed little-endian into 1536 bytes.
+- Store and CLI binding (M1, M2): `langc [--kit] add DB FILE [--embed-url URL]`
+  computes all definition vectors before `BEGIN IMMEDIATE` and writes defs and
+  `vectors` rows in one transaction, refusing as a whole with `"kind":"model"`
+  and writing nothing on any fault. `langc [--kit] eval [--db DB]` attaches a
+  read-only `EmbedStoreIndex` to `Machine.embed_lookup` (NULL in `check`),
+  preserving L1 (`codeAssoc`) and falling back to the S4 stub on missing rows.
+  `langc [--kit] apply --url URL --orig FILE --snippet FILE --phi-off N
+  --phi-len N` builds the ChatML prompt from `fastapply.prompt`, parses
+  `/api/generate` (including `\u003c`/`\u003e` escapes), extracts
+  `<updated-code>...</updated-code>`, verifies both L2 boundary equations
+  (off `phi` = original, on `phi` = snippet) and falls back cleanly to the
+  deterministic splice (`MODEL` or `SPLICE`) on any fault or violation.
+  `make check` uses only deterministic fault-injected shims (`build/modeltool`);
+  a live Ollama smoke test is optional and manual.
 
 The facts from `probe/CAPABILITY.md` that set the design:
 
@@ -313,10 +340,10 @@ The facts from `probe/CAPABILITY.md` that set the design:
   every open (SQLite section; O17).
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
-`build/fronttool`, `build/pathtool`, `build/notraptool`, `build/storetool`
-and `build/checkerhashtool`): 32 examples check (including guest
-`examples/base-signature.lang` and kit `examples/sim-bounds.lang`), 16 parse
-refusals, 145 check refusals (after pruning pontoon `REFUSE_SIG`,
+`build/fronttool`, `build/pathtool`, `build/notraptool`, `build/storetool`,
+`build/modeltool` and `build/checkerhashtool`): 32 examples check (including
+guest `examples/base-signature.lang` and kit `examples/sim-bounds.lang`), 16
+parse refusals, 145 check refusals (after pruning pontoon `REFUSE_SIG`,
 `REFUSE_STATE`, `REFUSE_HISTORY_WRITE`, `REFUSE_LAW` and `REFUSE_MAP` and
 adding 6 S4 rows; keeping `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`,
 `SYSTEM_COVER`, `GLUE_EQUIV` and domain rows), 8 kit-only refusals, 130 evals,
@@ -324,12 +351,15 @@ adding 6 S4 rows; keeping `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`,
 IR lowerings, 3 notrap module checks, 10 notrap bad rows, 12 spine evals, 35
 Wasm modules pass `wasm-validate`, `build/notraptool` and `wasm-objdump -x`,
 2332 differential cases compare Wasm against `langc eval` with 0 mismatches
-and 0 traps, the SQLite probe passes, 16 store checks pass (all 15 S3 store
-checks plus S4 guest/kit `export` -> `add` identical-hash round-trip and
-`checker_hash` match), a dash scan forbids U+2013 and U+2014 outside
-`design/DESIGN.md`, and review, domain and path regressions pass. There is no
-axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in a
-program. S7 adds the JS no-`throw` scan.
+and 0 traps, the SQLite probe passes, 20 store checks pass (15 S3 store
+checks, S4 guest/kit `export` -> `add` identical-hash round-trip and
+`checker_hash` match, S5 `src/model/` R1 static scan, S5 pinned template hash
+verification, S5 `build/modeltool` with 81 deterministic fault-injection and
+vector-binding checks, and S5 CLI `eval --db` / `add --embed-url` checks), a
+dash scan forbids U+2013 and U+2014 outside `design/DESIGN.md`, and review,
+domain and path regressions pass. There is no axiom report because kit rule R2
+(`REFUSE_AXIOM`) refuses every axiom in a program. S7 adds the JS no-`throw`
+scan.
 
 ## 9. Open items
 
@@ -420,7 +450,10 @@ O20 records the host CLI gap found by the probe.
   checks of `Q-S2-6 (a)`.
 - O19 (`Q-S5-1`). Byte-exact prompt templates and embed context length
   alignment (CodeRankEmbed card 8192 vs local Ollama 2048; S1 fetched the
-  cards through a summary model, not raw bytes). Not ruled (slice S5).
+  cards through a summary model, not raw bytes). RULED 2026-12-09 (USER):
+  (a). Pinned template files in `models/`, `model_hash` over model id and
+  template bytes, embed input cap 2048 tokens, gate on fault-injected
+  shims only (live Ollama smoke test manual).
 - O20. Single-file CLI input and absent database, target and agent
   subcommands. Probe-forced (`probe/CAPABILITY.md` sections 1, 2 and 5):
   `langc` accepted one file only, rejected `import` and `--json`, and output
@@ -443,13 +476,16 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M1, 2026-12-09): M0 is complete (S0 at `4dba639`, S1 at `6613505`, S2
-at `fb52e86`). M1 slices S3 (`eabca38`) and S4 (staged) are complete: S4
-ruled `Q-S4-1 (a)` and `Q-S4-2 (a)`, pruned the five pontoon checks kept
-under `Q-S2-6 (a)`, and implemented the model-free base signature (`Code`
-with `codeAtom`/`codeNorm`, `Codebase`, `Meaning`, `Vec`, `Real`, `realIsSet`,
-`vecIsSet`, `mu`, `embed`, `sim`, `top_k`/`TopK`, `range`, `retrieve`,
-`apply`/`applyFill`/`codeOn`/`codeOff`, `compPath`/`compPathAssoc`, `rewrite`)
-with 16 store checks (including S4 `export` -> `add` round-trips) and 0
-failures. S5 (host models CodeRankEmbed Q8_0 and FastApply-1.5B Q8_0 via
-fault-injected Ollama HTTP shims, ruling `Q-S5-1`) is next.
+Status (M1, 2026-12-10): M0 is complete (S0 at `4dba639`, S1 at `6613505`, S2
+at `fb52e86`). M1 slices S3 (`eabca38`), S4 (`93678b2`) and S5 (staged) are
+complete: S5 ruled `Q-S5-1 (a)`, pinned `models/coderankembed.prompt` and
+`models/fastapply.prompt` (hashes in `PIN`), implemented the strictly R1
+integer-only Ollama HTTP client with `NetOps` fault-injection shims
+(`src/model/http.{c,h}`, `src/model/model.{c,h}`), CodeRankEmbed Q8_0 adapter
+with exact integer L2 quantization and `vectors` binding (`src/model/embed.{c,h}`,
+`src/model/bind.{c,h}`, `src/db/store.{c,h}`, read-only `Machine.embed_lookup`),
+FastApply-1.5B Q8_0 adapter with L2 boundary verification and deterministic
+splice fallback (`src/model/apply.{c,h}`), CLI wiring (`add --embed-url`,
+`eval --db`, `apply`), and `build/modeltool` (81 checks, 20 total store checks,
+0 failures). S6 (atomic `rewrite` transactions and laws L1 to L5 regression
+suite) is next.

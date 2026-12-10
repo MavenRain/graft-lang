@@ -1,31 +1,52 @@
 # Validation
 
-Date: 2026-12-09. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
+Date: 2026-12-10. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
 `1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`. Host
-executable: `build/langc` on S3 commit `eabca38` with slice S4 changes on
+executable: `build/langc` on S4 commit `93678b2` with slice S5 changes on
 disk.
 
-`make clean && make check` passes (`graft-lang-work/s4/S4-gate.log`): it
+`make clean && make -j 2 check` passes (`graft-lang-work/s5/S5-gate.log`): it
 builds `build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
-`build/storetool`, `build/checkerhashtool`, `build/checker_hash.h` and
-`build/probe/sqlite-probe` with TinyCC (`-std=c99 -Wall -Werror`), runs
-Clang syntax and warning checks (`-std=c99 -Wall -Wextra -Wswitch-enum
--Werror`) across all seven targets, and runs `test/gate.sh`, `test/review.sh`,
-`build/fronttool` and `build/pathtool`. Counts: 32 examples (0 failed), 16
-parse refusals, 145 check refusals, 8 kit-only refusals, 1 time hint, 130
-evals, 1 build check, 32 IR lowerings, 6 IR refusals, 2 golden IR lowerings,
-3 notrap module checks, 10 notrap bad rows (including unguarded
-`div_u`/`rem_u` and `i64.div_s` `0x7F`), 12 spine evals, 35 validated and
-`notraptool`-clean Wasm modules, 2332 differential cases with 0 mismatches
-and 0 traps, the SQLite `3.54.1` probe (`user_version 1`, `tables 6`,
-`defs 1`, `foreign_keys 1`), 16 store checks (15 S3 checks plus S4 guest and
-kit `export` -> `add` round-trips with `checker_hash` match), the dash scan
-(0 U+2013 or U+2014 outside `design/DESIGN.md`), review regressions, domain
-regressions (`build/fronttool`) and path regressions (`build/pathtool`), with
-0 failures.
+`build/storetool`, `build/modeltool`, `build/checkerhashtool`,
+`build/checker_hash.h` and `build/probe/sqlite-probe` with TinyCC (`-std=c99
+-Wall -Werror`), runs Clang syntax and warning checks (`-std=c99 -Wall
+-Wextra -Wswitch-enum -Werror`) across all eight targets, and runs
+`test/gate.sh`, `test/review.sh`, `build/fronttool` and `build/pathtool`.
+Counts: 32 examples (0 failed), 16 parse refusals, 145 check refusals, 8
+kit-only refusals, 1 time hint, 130 evals, 1 build check, 32 IR lowerings, 6
+IR refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
+rows (including unguarded `div_u`/`rem_u` and `i64.div_s` `0x7F`), 12 spine
+evals, 35 validated and `notraptool`-clean Wasm modules, 2332 differential
+cases with 0 mismatches and 0 traps, the SQLite `3.54.1` probe
+(`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), 20 store checks
+(15 S3 checks, S4 guest/kit `export` -> `add` round-trip and `checker_hash`
+match, S5 `src/model/` R1 static scan, S5 pinned template SHA-256 check, S5
+`build/modeltool` 81 checks with 0 failed, and S5 CLI `eval --db` / `add
+--embed-url` checks), the dash scan (0 U+2013 or U+2014 outside
+`design/DESIGN.md`), review regressions, domain regressions
+(`build/fronttool`) and path regressions (`build/pathtool`), with 0 failures.
 
-The S4 slice (`Q-S4-1 (a)` and `Q-S4-2 (a)`) prunes the five unused pontoon
+The S5 slice (`Q-S5-1 (a)`, M1, M2, M3, M7) pins `models/coderankembed.prompt`
+(59 bytes) and `models/fastapply.prompt` (596 bytes) with hashes in `PIN`,
+adds `src/model/` outside `CHECKER_FILES` (`model.{c,h}`, `http.{c,h}`,
+`embed.{c,h}`, `apply.{c,h}`, `bind.{c,h}`), extends `src/db/store.{c,h}` with
+`store_vector_put`/`store_vector_get`/`store_add_vectors`, adds optional
+read-only `Machine.embed_lookup` in `src/front/core.h` and `src/front/eval.c`
+(kept NULL in `check_program`), wires `langc add --embed-url`, `langc eval
+--db` and `langc apply` in `src/main.c`, and gates all transport, JSON,
+quantization, tag, L2 boundary, FK, pre-transaction refusal and L1 lookup paths via
+`build/modeltool` (81 deterministic fault-injected checks, zero network) and
+gate rows 17 to 20.
+
+S5 review adds seven C checks on Darwin (six on hosts without
+`SO_NOSIGPIPE`): truncated JSON objects must be refused by both adapters,
+IPv6 request hosts must be bracketed, SIGPIPE setup failures must close the
+socket before sending, and apply JSON must preserve embedded NUL bytes.
+Each defect was reproduced before its fix. The full `make check` gate was
+rerun after the fixes.
+
+The S4 slice (`93678b2`, `Q-S4-1 (a)` and `Q-S4-2 (a)`) prunes the five unused pontoon
 checks kept under `Q-S2-6 (a)` (`REFUSE_LAW` + `sealed`/`law`, `REFUSE_SIG`
 tables while keeping the Orbit/DAO splice, `state`/`history` `REFUSE_STATE`/
 `REFUSE_HISTORY_WRITE`, and `Map K V` `OP_KMAP*`/`REFUSE_MAP`) without

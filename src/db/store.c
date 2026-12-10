@@ -32,6 +32,8 @@ typedef struct {
   unsigned moved;
   unsigned rehashed;
   unsigned rechecked;
+  unsigned vectors;
+  int has_vectors;
   int faulted;
   int printed;
   StoreFaultKind fault_kind;
@@ -217,21 +219,27 @@ static const char *store_kind_text(StoreFaultKind kind) {
     case STORE_KIND_DEFINITION: return "definition";
     case STORE_KIND_TYPE: return "type constraint";
     case STORE_KIND_DB: return "db";
+    case STORE_KIND_MODEL: return "model";
   }
   return "db";
 }
 
-void store_json(FILE *out, const char *text) {
-  const unsigned char *c;
+void store_json_bytes(FILE *out, const char *text, size_t len) {
+  size_t i;
   fputc('"', out);
-  for (c = (const unsigned char *)(text == NULL ? "" : text); *c != '\0'; c++) {
-    if (*c == '"' || *c == '\\') fputc('\\', out);
-    if (*c < 0x20u)
-      fprintf(out, "\\u%04x", (unsigned)*c);
+  for (i = 0u; text != NULL && i < len; i++) {
+    unsigned char c = (unsigned char)text[i];
+    if (c == '"' || c == '\\') fputc('\\', out);
+    if (c < 0x20u)
+      fprintf(out, "\\u%04x", (unsigned)c);
     else
-      fputc(*c, out);
+      fputc(c, out);
   }
   fputc('"', out);
+}
+
+void store_json(FILE *out, const char *text) {
+  store_json_bytes(out, text, text != NULL ? strlen(text) : 0u);
 }
 
 static void store_json_str(sqlite3_str *s, const char *text) {
@@ -469,6 +477,8 @@ static char *store_counts_json(StoreRun *run, const char *affected) {
   } else {
     sqlite3_str_appendf(s, ",\"defs\":%u,\"types\":%u,\"refs\":%u,\"names\":%u,\"repointed\":%u,\"rehashed\":%u,\"rechecked\":%u",
                         run->defs, run->types, run->refs, run->names, run->moved, run->rehashed, run->rechecked);
+    if (run->has_vectors)
+      sqlite3_str_appendf(s, ",\"vectors\":%u", run->vectors);
   }
   sqlite3_str_appendall(s, ",\"affected\":");
   sqlite3_str_appendall(s, affected);
@@ -1251,9 +1261,58 @@ static int store_run_end(StoreRun *run, int ok, FILE *out) {
   return ok ? 0 : 1;
 }
 
-int store_add(sqlite3 *db, const char *ns, Machine *m,
-              const unsigned char checker_hash[TREE_HASH_BYTES],
-              StoreRecheck recheck, void *ctx, FILE *out) {
+int store_vector_put(sqlite3 *db, const unsigned char def_hash[TREE_HASH_BYTES],
+                     const unsigned char model_hash[TREE_HASH_BYTES],
+                     const unsigned char vec[STORE_VEC_BYTES]) {
+  StoreArg a[3];
+  int rc;
+  if (db == NULL || def_hash == NULL || model_hash == NULL || vec == NULL)
+    return SQLITE_MISUSE;
+  a[0] = store_blob(def_hash, TREE_HASH_BYTES);
+  a[1] = store_blob(model_hash, TREE_HASH_BYTES);
+  a[2] = store_blob(vec, STORE_VEC_BYTES);
+  rc = store_step(db, "INSERT OR REPLACE INTO vectors (def_hash, model_hash, vec) VALUES (?1, ?2, ?3)",
+                  a, 3, NULL);
+  return rc == SQLITE_DONE ? SQLITE_OK : rc;
+}
+
+int store_vector_get(sqlite3 *db, const unsigned char def_hash[TREE_HASH_BYTES],
+                     const unsigned char model_hash[TREE_HASH_BYTES],
+                     unsigned char vec_out[STORE_VEC_BYTES], int *found) {
+  sqlite3_stmt *stmt = NULL;
+  int rc;
+  if (found != NULL) *found = 0;
+  if (db == NULL || def_hash == NULL || model_hash == NULL || vec_out == NULL || found == NULL)
+    return SQLITE_MISUSE;
+  rc = sqlite3_prepare_v2(db, "SELECT vec FROM vectors WHERE def_hash = ?1 AND model_hash = ?2",
+                          -1, &stmt, NULL);
+  if (rc == SQLITE_OK)
+    rc = sqlite3_bind_blob(stmt, 1, def_hash, TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK)
+    rc = sqlite3_bind_blob(stmt, 2, model_hash, TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+  if (rc == SQLITE_ROW) {
+    if (sqlite3_column_type(stmt, 0) == SQLITE_BLOB
+        && sqlite3_column_bytes(stmt, 0) == (int)STORE_VEC_BYTES
+        && sqlite3_column_blob(stmt, 0) != NULL) {
+      memcpy(vec_out, sqlite3_column_blob(stmt, 0), STORE_VEC_BYTES);
+      *found = 1;
+      rc = SQLITE_OK;
+    } else {
+      rc = SQLITE_CORRUPT;
+    }
+  } else if (rc == SQLITE_DONE) {
+    *found = 0;
+    rc = SQLITE_OK;
+  }
+  sqlite3_finalize(stmt);
+  return rc;
+}
+
+int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
+                      const unsigned char checker_hash[TREE_HASH_BYTES],
+                      const StoreVectors *vecs,
+                      StoreRecheck recheck, void *ctx, FILE *out) {
   unsigned char *hashes = NULL;
   unsigned char *known = NULL;
   unsigned char *used = NULL;
@@ -1284,6 +1343,18 @@ int store_add(sqlite3 *db, const char *ns, Machine *m,
   ok = ok && store_finals(&run, stored, hashes, &plan.d, 0);
   ok = ok && store_type_channel(&run, m, &plan);
   ok = ok && store_rehash(&run, stored, &plan);
+  if (ok && vecs != NULL) {
+    uint32_t vi;
+    run.has_vectors = 1;
+    for (vi = 0u; ok && vi < vecs->count; vi++) {
+      int vrc = store_vector_put(run.db, vecs->items[vi].def_hash,
+                                 vecs->model_hash, vecs->items[vi].vec);
+      if (vrc != SQLITE_OK)
+        ok = store_db_fault(&run, vrc, vecs->items[vi].def_hash, "");
+      else
+        run.vectors++;
+    }
+  }
   rc = store_run_end(&run, ok, out);
   store_deps_free(&plan.c0);
   store_deps_free(&plan.d);
@@ -1292,6 +1363,12 @@ int store_add(sqlite3 *db, const char *ns, Machine *m,
   free(known);
   free(used);
   return rc;
+}
+
+int store_add(sqlite3 *db, const char *ns, Machine *m,
+              const unsigned char checker_hash[TREE_HASH_BYTES],
+              StoreRecheck recheck, void *ctx, FILE *out) {
+  return store_add_vectors(db, ns, m, checker_hash, NULL, recheck, ctx, out);
 }
 
 static int store_name_hash(StoreRun *run, const char *name, unsigned char *hash, int *found) {

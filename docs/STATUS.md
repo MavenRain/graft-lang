@@ -1,13 +1,35 @@
 # graft-lang status
 
-This build completes slice S4 of milestone M1 (the model-free base signature
-and pontoon check pruning) on top of milestone M0 (seed `4dba639`, S1
-`6613505`, S2 `fb52e86`) and slice S3 (`eabca38`). Slice S5 (host models
-CodeRankEmbed Q8_0 and FastApply-1.5B Q8_0 via fault-injected Ollama HTTP
-shims) is next.
+This build completes slice S5 of milestone M1 (host models CodeRankEmbed Q8_0
+and FastApply-1.5B Q8_0 over fault-injected plain-HTTP Ollama shims) on top of
+milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`) and slices S3
+(`eabca38`) and S4 (`93678b2`). Slice S6 (atomic `rewrite` transactions and
+laws L1 to L5 regression suite) is next.
 
 ## Implemented
 
+- Host models and fault-injected Ollama HTTP shims (`R4`, `Q-S5-1 (a)`, M1,
+  M2, M3, M7, `R1 / E-4`): pinned prompt templates
+  `models/coderankembed.prompt` (59 bytes) and `models/fastapply.prompt` (596
+  bytes) with SHA-256 hashes in `PIN`; domain-tagged `model_hash`
+  (`graft-lang/model-hash/v1` over model id, NUL and template bytes) and
+  UTF-8-boundary 2046-byte embed cap (`src/model/model.{c,h}`); plain-HTTP/1.1
+  client with in-process `NetOps` shim table (`sh_getaddrinfo`, `sh_socket`,
+  `sh_connect`, `sh_getsockopt`, `sh_poll`, `sh_recv`, `sh_send`, `sh_close`),
+  fixed loop bounds, monotonic deadlines, 4 MiB response cap and
+  `SO_NOSIGPIPE`/`MSG_NOSIGNAL` (`src/model/http.{c,h}`); CodeRankEmbed Q8_0
+  adapter with integer-only JSON number decoder, exact integer L2
+  normalization and 768 x `int16` little-endian quantization
+  (`src/model/embed.{c,h}`); FastApply-1.5B Q8_0 adapter building ChatML
+  prompts, parsing `/api/generate` (including `\u003c`/`\u003e` escapes),
+  checking both L2 boundary equations (off `phi` = original, on `phi` =
+  snippet) and falling back cleanly to deterministic splice
+  (`src/model/apply.{c,h}`); store binding (`src/model/bind.{c,h}`,
+  `store_vector_put`/`store_vector_get`/`store_add_vectors` in
+  `src/db/store.{c,h}`, read-only `Machine.embed_lookup` kept NULL in `check`,
+  and CLI `add --embed-url`, `eval --db` and `apply` in `src/main.c`); zero
+  `abort`/`exit`/`_Exit`/`assert`/`float`/`double` in `src/model/`; and
+  deterministic fault-injection suite `build/modeltool` (81 checks, 0 failed).
 - Model-free `graft-lang` base signature (`R3`, `Q-S4-1 (a)`, `Q-S4-2 (a)`,
   M1 to M5): guest builtins `Real` (exact signed 64-bit integer score, no
   float, `realZero`, `realFromSize`, `realNeg`, `realLe`, `realSquash`, kit
@@ -68,25 +90,28 @@ shims) is next.
   with static bound (`Q-S1-5 (a)`), exercised in `examples/codebase.lang`,
   `examples/laws.lang`, `test/check/codebase-path-end.lang`,
   `test/check/hits-bound.lang` and `test/ir/spine.lang`.
-- S1, S2, S3 and S4 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`,
-  `Q-S3-1`, `Q-S3-2`, `Q-S4-1` and `Q-S4-2` recorded in `docs/PLAN.md` and
+- S1 to S5 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
+  `Q-S3-2`, `Q-S4-1`, `Q-S4-2` and `Q-S5-1` recorded in `docs/PLAN.md` and
   `SPEC.md`; Hugging Face model card licenses checked via WebFetch
-  (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`).
+  (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and exact prompt
+  templates pinned in `models/`.
 - SQLite amalgamation `3.54.1` vendored in `vendor/sqlite/`, built with
-  TinyCC and `-DSQLITE_DISABLE_INTRINSIC`, linked into `build/langc` and
-  `build/storetool`, and gated by `probe/sqlite-probe.c` (`make probe-sqlite`
-  green, sharing `src/db/schema.h`).
+  TinyCC and `-DSQLITE_DISABLE_INTRINSIC`, linked into `build/langc`,
+  `build/storetool` and `build/modeltool`, and gated by `probe/sqlite-probe.c`
+  (`make probe-sqlite` green, sharing `src/db/schema.h`).
 - Host capability probe (`probe/CAPABILITY.md`) run under `probe/guard.py`
   (`4096 MB`, `120 s`).
 - Gate (`make check`): TinyCC build, Clang `-Wall -Wextra -Wswitch-enum
-  -Werror` check across 7 targets, 32 examples, 16 parse refusals, 145
+  -Werror` check across 8 targets, 32 examples, 16 parse refusals, 145
   check refusals, 8 kit-only refusals, 130 evals, 32 IR lowerings, 6 IR
   refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
   rows, 12 spine evals, 35 validated and `notraptool`-clean Wasm modules,
-  2332 differential cases with 0 mismatches and 0 traps, SQLite probe, 16
-  store checks (15 S3 checks plus S4 guest/kit `export` -> `add` round-trip
-  and `checker_hash` match), dash scan, review regressions, `build/fronttool`
-  and `build/pathtool`.
+  2332 differential cases with 0 mismatches and 0 traps, SQLite probe, 20
+  store checks (15 S3 checks, S4 guest/kit `export` -> `add` round-trip and
+  `checker_hash` match, S5 `src/model/` R1 static scan, S5 pinned template
+  hash check, S5 `build/modeltool` 81 fault-injection and binding checks, and
+  S5 CLI `eval --db` / `add --embed-url` checks), dash scan, review
+  regressions, `build/fronttool` and `build/pathtool`.
 
 S4 review also covers zero-limit rewrites, preservation of unselected
 entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
@@ -95,9 +120,7 @@ re-import, including normalized proof types.
 
 ## Remaining work (M1 to M3)
 
-1. S5 and S6: rule `Q-S5-1`; connect CodeRankEmbed Q8_0 and FastApply-1.5B
-   Q8_0 via fault-injected Ollama HTTP shims, and verify laws L1 to L5 and
-   atomic `rewrite` transactions.
+1. S6: atomic `rewrite` transactions and laws L1 to L5 regression suite.
 2. M2 (S7 to S9): targets `--wasm` (no-trap), `--esm` (no-`throw`),
    `--txn`, `--riscv` (SP1 v6.3.1 RV64IM ELF64) and `--evm` (anchor
    bytecode).
@@ -114,8 +137,10 @@ re-import, including normalized proof types.
   before S7 (`test/ir/base-sim.lang`), single-file source input with no
   `import` or `check --json` (until S10), 1 MiB source file cap and 1 GiB
   arena cap.
-- Model card prompt templates were read through a summary model rather than
-  raw bytes (`Q-S5-1`).
+- Local Ollama CodeRankEmbed context is 2048 tokens (card 8192); embed inputs
+  are capped at 2046 bytes on a UTF-8 boundary (`Q-S5-1 (a)`). Live Ollama
+  smoke tests are optional and manual; `make check` runs deterministic
+  fault-injected shims only.
 
 ## Internal boundaries
 
@@ -131,10 +156,22 @@ The codebase store (`src/base/sha256.{c,h}`, `src/db/`, `vendor/sqlite/`,
 `test/storetool.c`, `test/db/`) provides domain-tagged SHA-256 hashing,
 canonical syntax-tree encoding and reference remapping, generated checker
 hashes (`src/db/checkerhashtool.c` -> `build/checker_hash.h`), typed total
-database faults (`DbFault`), atomic transactions (`store_add`, `store_rename`),
-multi-namespace export (`export_program`) and all 8 read queries (`query.c`).
-`src/db/schema.h` is shared verbatim with `probe/sqlite-probe.c` so the
-runtime database and the S1 SQLite probe stay aligned.
+database faults (`DbFault`), atomic transactions (`store_add`,
+`store_add_vectors`, `store_rename`), vector put/get (`store_vector_put`,
+`store_vector_get`), multi-namespace export (`export_program`) and all 8 read
+queries (`query.c`). `src/db/schema.h` is shared verbatim with
+`probe/sqlite-probe.c` so the runtime database and the S1 SQLite probe stay
+aligned.
+
+The host model layer (`src/model/`, `models/`, `test/modeltool.c`) stays
+outside `CHECKER_FILES` and provides plain-HTTP/1.1 Ollama transport over
+in-process `NetOps` shims (`http.{c,h}`), pinned prompt template loading and
+`model_hash` (`model.{c,h}`), CodeRankEmbed Q8_0 integer-only JSON parsing and
+L2 quantization (`embed.{c,h}`), FastApply-1.5B Q8_0 L2 boundary verification
+and splice fallback (`apply.{c,h}`), and store-model binding (`bind.{c,h}`).
+Guest `embed` reads stored vectors only through optional read-only
+`Machine.embed_lookup` (NULL in `check`), so checking and `checker_hash` never
+depend on the database or network.
 
 The WebAssembly writer and opcode verifier (`src/wasm.c`, `src/wasmop.h`,
 `src/target.h`, `test/notraptool.c`, `test/notrap/bad/`, `test/run-wasm.mjs`,

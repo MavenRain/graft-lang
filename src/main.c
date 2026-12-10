@@ -1,5 +1,9 @@
 /* The langc command line.
    Exit 0: ok. Exit 1: the program or store verb is refused. Exit 2: usage or IO. */
+#define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +18,10 @@
 #include "front/front.h"
 #include "front/lexer.h"
 #include "front/lower.h"
+#include "model/apply.h"
+#include "model/bind.h"
+#include "model/embed.h"
+#include "model/model.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -28,6 +36,7 @@ typedef enum {
   CMD_RENAME,
   CMD_EXPORT,
   CMD_QUERY,
+  CMD_APPLY,
 } Command;
 
 typedef struct {
@@ -45,6 +54,15 @@ typedef struct {
   const char *out_path;
   int runtime;
   CheckMode mode; /* orbit-lang S3: --kit selects the kit mode */
+  /* S5 host model options (M1, M2, M7). */
+  const char *model_url;
+  const char *model_id;
+  const char *model_template;
+  const char *snippet_path;
+  size_t phi_off;
+  size_t phi_len;
+  int has_phi_off;
+  int has_phi_len;
 } Options;
 
 static const struct {
@@ -60,18 +78,20 @@ static const struct {
   {"rename", CMD_RENAME},
   {"export", CMD_EXPORT},
   {"query", CMD_QUERY},
+  {"apply", CMD_APPLY},
 };
 
 static int usage(FILE *err) {
   fputs("usage: langc [--kit] check PROG\n"
-        "       langc [--kit] eval PROG NAME [ARGS...]\n"
+        "       langc [--kit] eval [--db DB [--embed-model ID] [--embed-template PATH]] PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
-        "       langc [--kit] add DB FILE\n"
+        "       langc [--kit] add DB FILE [--embed-url URL] [--embed-model ID] [--embed-template PATH]\n"
         "       langc [--kit] rename DB NS OLD NEW\n"
         "       langc [--kit] export DB DIR\n"
         "       langc [--kit] query DB KIND [ARG]\n"
+        "       langc [--kit] apply --url URL --orig FILE --snippet FILE --phi-off N --phi-len N [--model ID] [--template PATH]\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -98,6 +118,96 @@ static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) 
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
+static int parse_size_arg(const char *s, size_t *out) {
+  size_t v = 0u;
+  size_t i;
+  if (s == NULL || s[0] == '\0') return 0;
+  for (i = 0u; s[i] != '\0'; i++) {
+    size_t d;
+    if (s[i] < '0' || s[i] > '9') return 0;
+    d = (size_t)(s[i] - '0');
+    if (v > (SIZE_MAX - d) / 10u) return 0;
+    v = v * 10u + d;
+  }
+  *out = v;
+  return 1;
+}
+
+static int parse_add_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int i;
+  if (argc < 4) return diag_fail(diag, "USAGE", NULL, "add needs DB FILE");
+  opt->db_path = argv[2];
+  opt->prog_path = argv[3];
+  for (i = 4; i < argc; i++) {
+    if (strcmp(argv[i], "--embed-url") == 0 && i + 1 < argc) {
+      opt->model_url = argv[++i];
+    } else if (strcmp(argv[i], "--embed-model") == 0 && i + 1 < argc) {
+      opt->model_id = argv[++i];
+    } else if (strcmp(argv[i], "--embed-template") == 0 && i + 1 < argc) {
+      opt->model_template = argv[++i];
+    } else {
+      return diag_fail(diag, "USAGE", NULL, "unknown add argument '%s'", argv[i]);
+    }
+  }
+  return 1;
+}
+
+static int parse_eval_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int i = 2;
+  while (i < argc) {
+    if (strcmp(argv[i], "--db") == 0 && i + 1 < argc) {
+      opt->db_path = argv[i + 1];
+      i += 2;
+    } else if (strcmp(argv[i], "--embed-model") == 0 && i + 1 < argc) {
+      opt->model_id = argv[i + 1];
+      i += 2;
+    } else if (strcmp(argv[i], "--embed-template") == 0 && i + 1 < argc) {
+      opt->model_template = argv[i + 1];
+      i += 2;
+    } else {
+      break;
+    }
+  }
+  if (i >= argc) return diag_fail(diag, "USAGE", NULL, "eval needs PROG NAME");
+  opt->prog_path = argv[i++];
+  if (i >= argc) return diag_fail(diag, "USAGE", NULL, "eval needs a definition name");
+  opt->entry = argv[i++];
+  opt->args = argv + i;
+  opt->arg_count = argc - i;
+  return 1;
+}
+
+static int parse_apply_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int i;
+  for (i = 2; i < argc; i++) {
+    if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) {
+      opt->model_url = argv[++i];
+    } else if (strcmp(argv[i], "--orig") == 0 && i + 1 < argc) {
+      opt->prog_path = argv[++i];
+    } else if (strcmp(argv[i], "--snippet") == 0 && i + 1 < argc) {
+      opt->snippet_path = argv[++i];
+    } else if (strcmp(argv[i], "--phi-off") == 0 && i + 1 < argc) {
+      if (!parse_size_arg(argv[++i], &opt->phi_off))
+        return diag_fail(diag, "USAGE", NULL, "bad --phi-off value");
+      opt->has_phi_off = 1;
+    } else if (strcmp(argv[i], "--phi-len") == 0 && i + 1 < argc) {
+      if (!parse_size_arg(argv[++i], &opt->phi_len))
+        return diag_fail(diag, "USAGE", NULL, "bad --phi-len value");
+      opt->has_phi_len = 1;
+    } else if (strcmp(argv[i], "--model") == 0 && i + 1 < argc) {
+      opt->model_id = argv[++i];
+    } else if (strcmp(argv[i], "--template") == 0 && i + 1 < argc) {
+      opt->model_template = argv[++i];
+    } else {
+      return diag_fail(diag, "USAGE", NULL, "unknown apply argument '%s'", argv[i]);
+    }
+  }
+  if (opt->model_url == NULL || opt->prog_path == NULL || opt->snippet_path == NULL
+      || !opt->has_phi_off || !opt->has_phi_len)
+    return diag_fail(diag, "USAGE", NULL, "apply needs --url --orig --snippet --phi-off --phi-len");
+  return 1;
+}
+
 static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
   memset(opt, 0, sizeof *opt);
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
@@ -111,20 +221,12 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       /* abi has one form: the name of each entry, one for each line. */
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_EVAL:
-      opt->prog_path = argv[2];
-      if (argc < 4) return diag_fail(diag, "USAGE", NULL, "eval needs a definition name");
-      opt->entry = argv[3];
-      opt->args = argv + 4;
-      opt->arg_count = argc - 4;
-      return 1;
+      return parse_eval_options(argc, argv, opt, diag);
     case CMD_BUILD:
       opt->prog_path = argv[2];
       return parse_build_options(argc, argv, opt, diag);
     case CMD_ADD:
-      if (argc != 4) return diag_fail(diag, "USAGE", NULL, "add needs DB FILE");
-      opt->db_path = argv[2];
-      opt->prog_path = argv[3];
-      return 1;
+      return parse_add_options(argc, argv, opt, diag);
     case CMD_RENAME:
       if (argc != 6) return diag_fail(diag, "USAGE", NULL, "rename needs DB NS OLD NEW");
       opt->db_path = argv[2];
@@ -148,6 +250,8 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       if (opt->query_arg == NULL && !query_form_optional_arg(opt->query_kind))
         return diag_fail(diag, "USAGE", NULL, "query '%s' needs an argument", opt->query_kind);
       return 1;
+    case CMD_APPLY:
+      return parse_apply_options(argc, argv, opt, diag);
   }
   return 0;
 }
@@ -252,6 +356,10 @@ static int add_command(const Options *opt, Arena *arena, Diag *diag) {
   sqlite3 *db = NULL;
   DbFault fault = DB_FAULT_CORRUPT;
   AddCtx ctx;
+  StoreVector *vec_items = NULL;
+  uint32_t vec_count = 0u;
+  StoreVectors vecs;
+  const StoreVectors *vecs_ptr = NULL;
   int rc;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
   if (ns == NULL) {
@@ -264,7 +372,47 @@ static int add_command(const Options *opt, Arena *arena, Diag *diag) {
                      diag->code != NULL ? diag->code : "CHECK", STORE_KIND_DEFINITION);
     return 1;
   }
+  /* D6: compute all embedding vectors BEFORE opening or writing the DB. */
+  if (opt->model_url != NULL) {
+    char host[256];
+    uint16_t port = MODEL_DEFAULT_PORT;
+    const char *tpl_path = opt->model_template != NULL ? opt->model_template : MODEL_DEFAULT_EMBED_TEMPLATE;
+    const char *model_id = opt->model_id != NULL ? opt->model_id : MODEL_DEFAULT_EMBED_ID;
+    ModelTemplate tpl;
+    EmbedConfig ecfg;
+    unsigned char fault_hash[TREE_HASH_BYTES];
+    const char *fault_name = "";
+    ModelFault mf;
+    mf = model_parse_endpoint(opt->model_url, host, sizeof host, &port);
+    if (mf != MODEL_OK) {
+      store_fault_line(stdout, "add", NULL, "", model_fault_text(mf), STORE_KIND_MODEL);
+      return 1;
+    }
+    mf = model_template_load(tpl_path, &tpl);
+    if (mf != MODEL_OK) {
+      store_fault_line(stdout, "add", NULL, "", model_fault_text(mf), STORE_KIND_MODEL);
+      return 1;
+    }
+    memset(&vecs, 0, sizeof vecs);
+    model_hash_compute(vecs.model_hash, model_id, tpl.bytes, tpl.len);
+    memset(&ecfg, 0, sizeof ecfg);
+    ecfg.host = host;
+    ecfg.port = port;
+    ecfg.model_id = model_id;
+    ecfg.tpl = &tpl;
+    if (!model_embed_machine(NULL, &ecfg, &machine, opt->mode, arena,
+                             &vec_items, &vec_count, fault_hash, &fault_name, &mf)) {
+      model_template_free(&tpl);
+      store_fault_line(stdout, "add", fault_hash, fault_name, model_fault_text(mf), STORE_KIND_MODEL);
+      return 1;
+    }
+    model_template_free(&tpl);
+    vecs.items = vec_items;
+    vecs.count = vec_count;
+    vecs_ptr = &vecs;
+  }
   if (db_open_fault(&db, opt->db_path, DB_OPEN_WRITE, &fault) != DB_OK) {
+    free(vec_items);
     store_fault_line(stdout, "add", NULL, "", db_fault_text(fault), STORE_KIND_DB);
     return 1;
   }
@@ -274,7 +422,8 @@ static int add_command(const Options *opt, Arena *arena, Diag *diag) {
   ctx.text = text;
   ctx.len = len;
   ctx.mode = opt->mode;
-  rc = store_add(db, ns, &machine, CHECKER_HASH, add_recheck, &ctx, stdout);
+  rc = store_add_vectors(db, ns, &machine, CHECKER_HASH, vecs_ptr, add_recheck, &ctx, stdout);
+  free(vec_items);
   db_close(db);
   return rc;
 }
@@ -375,6 +524,101 @@ static int query_command(const Options *opt, Arena *arena, Diag *diag) {
   return rc;
 }
 
+static int apply_command(const Options *opt, Arena *arena, Diag *diag) {
+  char *orig = NULL;
+  size_t orig_len = 0u;
+  char *snip = NULL;
+  size_t snip_len = 0u;
+  char host[256];
+  uint16_t port = MODEL_DEFAULT_PORT;
+  const char *tpl_path = opt->model_template != NULL ? opt->model_template : MODEL_DEFAULT_APPLY_TEMPLATE;
+  const char *model_id = opt->model_id != NULL ? opt->model_id : MODEL_DEFAULT_APPLY_ID;
+  ModelTemplate tpl;
+  ApplyConfig cfg;
+  ApplyInput in;
+  ApplyResult res;
+  ModelFault mf;
+
+  if (!read_source(arena, opt->prog_path, &orig, &orig_len, diag)) return 2;
+  if (!read_source(arena, opt->snippet_path, &snip, &snip_len, diag)) return 2;
+  mf = model_parse_endpoint(opt->model_url, host, sizeof host, &port);
+  if (mf != MODEL_OK) {
+    diag_fail(diag, "MODEL_URL", NULL, "bad apply endpoint '%s'", opt->model_url);
+    return 2;
+  }
+  mf = model_template_load(tpl_path, &tpl);
+  if (mf != MODEL_OK) {
+    diag_fail(diag, "IO", NULL, "cannot load template '%s'", tpl_path);
+    return 2;
+  }
+  memset(&cfg, 0, sizeof cfg);
+  cfg.host = host;
+  cfg.port = port;
+  cfg.model_id = model_id;
+  cfg.tpl = &tpl;
+  in.orig = orig;
+  in.orig_len = orig_len;
+  in.phi_off = opt->phi_off;
+  in.phi_len = opt->phi_len;
+  in.snippet = snip;
+  in.snippet_len = snip_len;
+  if (!model_apply(NULL, &cfg, &in, &res)) {
+    model_template_free(&tpl);
+    diag_fail(diag, "OOM", NULL, "no memory for apply output");
+    return 2;
+  }
+  model_template_free(&tpl);
+  fputs("{\"source\":", stdout);
+  store_json(stdout, apply_source_text(res.source));
+  fputs(",\"check\":", stdout);
+  store_json(stdout, apply_check_text(res.check));
+  fputs(",\"fault\":", stdout);
+  store_json(stdout, model_fault_text(res.fault));
+  fputs(",\"code\":", stdout);
+  store_json_bytes(stdout, res.code, res.code_len);
+  fputs("}\n", stdout);
+  apply_result_free(&res);
+  return 0;
+}
+
+static int eval_with_store(const Options *opt, Machine *machine, Diag *diag) {
+  if (opt->db_path == NULL)
+    return eval_command(machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
+  {
+    const char *tpl_path = opt->model_template != NULL ? opt->model_template : MODEL_DEFAULT_EMBED_TEMPLATE;
+    const char *model_id = opt->model_id != NULL ? opt->model_id : MODEL_DEFAULT_EMBED_ID;
+    ModelTemplate tpl;
+    unsigned char model_hash[TREE_HASH_BYTES];
+    sqlite3 *db = NULL;
+    DbFault fault = DB_FAULT_CORRUPT;
+    EmbedStoreIndex idx;
+    ModelFault mf;
+    int rc;
+
+    mf = model_template_load(tpl_path, &tpl);
+    if (mf != MODEL_OK) {
+      diag_fail(diag, "IO", NULL, "cannot load template '%s'", tpl_path);
+      return 2;
+    }
+    model_hash_compute(model_hash, model_id, tpl.bytes, tpl.len);
+    model_template_free(&tpl);
+    if (db_open_fault(&db, opt->db_path, DB_OPEN_READ, &fault) != DB_OK) {
+      diag_fail(diag, "DB", NULL, "cannot open %s (%s)", opt->db_path, db_fault_text(fault));
+      return 1;
+    }
+    if (!embed_store_build(db, machine, model_hash, &idx, &fault)) {
+      db_close(db);
+      diag_fail(diag, "DB", NULL, "cannot read vectors from %s (%s)", opt->db_path, db_fault_text(fault));
+      return 1;
+    }
+    db_close(db);
+    embed_store_attach(machine, &idx);
+    rc = eval_command(machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
+    embed_store_free(&idx);
+    return rc;
+  }
+}
+
 /* Lowers the entries, then runs the ir, abi or build command. */
 static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   IrProgram prog;
@@ -396,6 +640,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_RENAME:
     case CMD_EXPORT:
     case CMD_QUERY:
+    case CMD_APPLY:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -418,6 +663,8 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       return export_command(opt, arena, diag);
     case CMD_QUERY:
       return query_command(opt, arena, diag);
+    case CMD_APPLY:
+      return apply_command(opt, arena, diag);
     case CMD_CHECK:
     case CMD_EVAL:
     case CMD_IR:
@@ -433,7 +680,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       puts("ok");
       return 0;
     case CMD_EVAL:
-      return eval_command(&machine, opt->entry, opt->args, opt->arg_count, stdout, stderr);
+      return eval_with_store(opt, &machine, diag);
     case CMD_IR:
     case CMD_ABI:
     case CMD_BUILD:
@@ -441,6 +688,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_RENAME:
     case CMD_EXPORT:
     case CMD_QUERY:
+    case CMD_APPLY:
       break;
   }
   return run_target(opt, &machine, diag);

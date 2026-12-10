@@ -39,4 +39,14 @@ int export_type_text(sqlite3 *db, const Machine *m, CheckMode mode, Arena *arena
                      const unsigned char type_hash[32],
                      const char **text, const char **shape, DbFault *fault_out);
 
+/* Prints one checked definition from M as anonymous canonical surface text
+ * ("def _ : TYPE := BODY\n") into ARENA for M1 embedding input. Returns 1 on
+ * success (*TEXT and *LEN set), 0 if unprintable or OOM. */
+int export_def_canonical(const Machine *m, CheckMode mode, Arena *arena,
+                         const unsigned char *hashes, const unsigned char *known,
+                         uint32_t def_index,
+                         const unsigned char *term_bytes, size_t term_len,
+                         const unsigned char *type_bytes, size_t type_len,
+                         const char **text, size_t *len);
+
 #endif

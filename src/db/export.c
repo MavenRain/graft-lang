@@ -1632,3 +1632,56 @@ int export_type_text(sqlite3 *db, const Machine *m, CheckMode mode, Arena *arena
   *text = copy;
   return 0;
 }
+
+int export_def_canonical(const Machine *m, CheckMode mode, Arena *arena,
+                         const unsigned char *hashes, const unsigned char *known,
+                         uint32_t def_index,
+                         const unsigned char *term_bytes, size_t term_len,
+                         const unsigned char *type_bytes, size_t type_len,
+                         const char **text, size_t *len) {
+  ExName *names;
+  uint32_t name_count = 0u;
+  uint32_t i;
+  ExDef def;
+  ExBuf buf = {NULL, 0, 0, 0};
+  ExPrinter p;
+  int rc = SQLITE_OK;
+  char *copy;
+  if (text != NULL) *text = NULL;
+  if (len != NULL) *len = 0u;
+  if (m == NULL || arena == NULL || hashes == NULL || known == NULL
+      || def_index >= m->def_count || term_bytes == NULL || type_bytes == NULL)
+    return 0;
+  names = arena_alloc(arena, sizeof *names * ((size_t)m->def_count + 1u));
+  if (names == NULL) return 0;
+  for (i = 0u; i < def_index; i++) {
+    if (m->defs[i].origin == ORIGIN_PROGRAM && known[i] != 0u) {
+      names[name_count].name = m->defs[i].name;
+      names[name_count].hash = hashes + (size_t)i * EX_HASH_BYTES;
+      name_count++;
+    }
+  }
+  memset(&def, 0, sizeof def);
+  def.hash = hashes + (size_t)def_index * EX_HASH_BYTES;
+  def.term = ex_decode(arena, term_bytes, (int)term_len, &rc);
+  if (def.term == NULL) return 0;
+  def.type = ex_decode(arena, type_bytes, (int)type_len, &rc);
+  if (def.type == NULL) return 0;
+  memset(&p, 0, sizeof p);
+  p.m = m;
+  p.mode = mode;
+  p.arena = arena;
+  p.names = names;
+  p.name_count = name_count;
+  p.out = &buf;
+  if (!ex_def_line(&p, &def, "_") || buf.failed || p.oom) {
+    free(buf.text);
+    return 0;
+  }
+  copy = arena_strndup(arena, buf.text != NULL ? buf.text : "", buf.len);
+  free(buf.text);
+  if (copy == NULL) return 0;
+  if (text != NULL) *text = copy;
+  if (len != NULL) *len = buf.len;
+  return 1;
+}

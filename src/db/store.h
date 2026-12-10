@@ -17,6 +17,7 @@
 
 #define STORE_TAG_DEF "graft-lang/def/v1"
 #define STORE_TAG_ROOT "graft-lang/root/v1"
+#define STORE_VEC_BYTES 1536u
 
 /* Transitive named dependents of hash ?1 across all namespaces, stepping only
  * through named hashes. Columns: namespace, name, hash. Shared with query.c. */
@@ -36,12 +37,27 @@ typedef struct {
 } StoreDef;
 
 /* The kind field of a JSON fault line: a refused definition, a type
- * constraint of a dependent, or a database I/O fault (R1 / E-3). */
+ * constraint of a dependent, a database I/O fault (R1 / E-3), or a host
+ * model transport/decode fault (S5, M7). */
 typedef enum {
   STORE_KIND_DEFINITION,
   STORE_KIND_TYPE,
-  STORE_KIND_DB
+  STORE_KIND_DB,
+  STORE_KIND_MODEL
 } StoreFaultKind;
+
+/* One precomputed stored embedding row for vectors(def_hash, model_hash, vec). */
+typedef struct {
+  unsigned char def_hash[TREE_HASH_BYTES];
+  unsigned char vec[STORE_VEC_BYTES];
+} StoreVector;
+
+/* Precomputed vectors attached to a store_add_vectors transaction (S5, M1). */
+typedef struct {
+  unsigned char model_hash[TREE_HASH_BYTES];
+  const StoreVector *items;
+  uint32_t count;
+} StoreVectors;
 
 /* OUT = SHA-256("graft-lang/def/v1\0" || TYPE->bytes). */
 void store_type_hash(unsigned char out[TREE_HASH_BYTES], const TreeBuf *type);
@@ -69,6 +85,8 @@ int store_check_valid(sqlite3 *db, const unsigned char hash[TREE_HASH_BYTES],
 
 /* TEXT as a JSON string on OUT (shared with query.c and export.c). */
 void store_json(FILE *out, const char *text);
+/* Writes exactly LEN bytes as a JSON string, including embedded NUL bytes. */
+void store_json_bytes(FILE *out, const char *text, size_t len);
 
 /* One JSON fault line {"fault":VERB,"hash","name","constraint","kind"} on OUT.
  * HASH NULL gives an empty hash. KIND is "definition", "type constraint" or
@@ -97,6 +115,27 @@ typedef Machine *(*StoreRecheck)(void *ctx, sqlite3 *db, const char *ns,
 int store_add(sqlite3 *db, const char *ns, Machine *m,
               const unsigned char checker_hash[TREE_HASH_BYTES],
               StoreRecheck recheck, void *ctx, FILE *out);
+
+/* Same as store_add, plus inserts every VECS entry into vectors inside the
+ * same BEGIN IMMEDIATE .. COMMIT transaction (S5, M1). VECS NULL matches
+ * store_add. */
+int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
+                      const unsigned char checker_hash[TREE_HASH_BYTES],
+                      const StoreVectors *vecs,
+                      StoreRecheck recheck, void *ctx, FILE *out);
+
+/* Inserts or replaces one 1536-byte vector row keyed by (DEF_HASH, MODEL_HASH).
+ * Returns SQLITE_OK on success or the SQLite error code (e.g. FK refusal). */
+int store_vector_put(sqlite3 *db, const unsigned char def_hash[TREE_HASH_BYTES],
+                     const unsigned char model_hash[TREE_HASH_BYTES],
+                     const unsigned char vec[STORE_VEC_BYTES]);
+
+/* Reads the 1536-byte vector row for (DEF_HASH, MODEL_HASH). Sets *FOUND to 1
+ * and writes VEC_OUT when present, or *FOUND to 0 when absent. Returns
+ * SQLITE_OK, SQLITE_CORRUPT on a bad blob, or the SQLite error code. */
+int store_vector_get(sqlite3 *db, const unsigned char def_hash[TREE_HASH_BYTES],
+                     const unsigned char model_hash[TREE_HASH_BYTES],
+                     unsigned char vec_out[STORE_VEC_BYTES], int *found);
 
 /* Optional name validation hook of store_rename (runs before UPDATE with no
  * SQLite writes). Gives 1 (valid) or 0 (refused: "bad name"). */

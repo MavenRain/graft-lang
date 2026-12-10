@@ -1758,7 +1758,38 @@ static void code_hash_tokens(const uint64_t *toks, uint32_t len, unsigned char d
   sha256_final(&ctx, digest);
 }
 
-/* M1 deterministic stub: SHA-256 over assoc-normal-form tokens -> 768 x int16. */
+int code_value_norm_hash(Machine *m, const Value *v, unsigned char out[32],
+                         char *text_out, size_t text_cap) {
+  uint64_t *toks = NULL;
+  uint32_t len = 0u;
+  uint32_t cap = 0u;
+  int st;
+  if (m == NULL || v == NULL || out == NULL)
+    return 0;
+  st = code_flatten(m, v, &toks, &len, &cap);
+  if (st != 1)
+    return 0;
+  code_hash_tokens(toks, len, out);
+  if (text_out != NULL && text_cap > 0u) {
+    size_t pos = 0u;
+    uint32_t i;
+    int w = snprintf(text_out, text_cap, "code:");
+    if (w > 0) pos = (size_t)w < text_cap ? (size_t)w : text_cap - 1u;
+    for (i = 0u; i < len && pos + 1u < text_cap; i++) {
+      if (toks[i] == 0u)
+        w = snprintf(text_out + pos, text_cap - pos, " tokLeaf");
+      else
+        w = snprintf(text_out + pos, text_cap - pos, " tokAtom %llu",
+                     (unsigned long long)(toks[i] - 1u));
+      if (w <= 0) break;
+      pos += (size_t)w < text_cap - pos ? (size_t)w : (text_cap - pos - 1u);
+    }
+    text_out[pos] = '\0';
+  }
+  return 1;
+}
+
+/* M1 stored-vector lookup (when host bound) with S4 deterministic stub fallback. */
 static const Value *reduce_embed_norm(Machine *m, const Value *const *a, uint32_t n) {
   uint64_t *toks = NULL;
   uint32_t len = 0;
@@ -1771,6 +1802,8 @@ static const Value *reduce_embed_norm(Machine *m, const Value *const *a, uint32_
   if (st == 0)
     return val_op(m, VAL_STUCK, OP_EMBED_NORM, 0, 0, a, n);
   code_hash_tokens(toks, len, seed);
+  if (m->embed_lookup != NULL && m->embed_lookup(m->embed_ctx, seed, comps))
+    return val_vec(m, comps);
   for (blk = 0; blk < 48u; blk++) {
     Sha256Ctx ctx;
     unsigned char block[SHA256_DIGEST];

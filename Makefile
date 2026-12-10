@@ -9,20 +9,23 @@ FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c 
 BASE = src/base/sha256.c
 DB_SRC = src/db/db.c src/db/tree.c src/db/store.c src/db/export.c src/db/query.c
 DB_OBJ = build/db/db.o build/db/tree.o build/db/store.o build/db/export.o build/db/query.o
+MODEL_SRC = src/model/model.c src/model/http.c src/model/embed.c src/model/apply.c src/model/bind.c
+MODEL_OBJ = build/model/model.o build/model/http.o build/model/embed.o build/model/apply.o build/model/bind.o
 TARGET = src/wasm.c
 SRC = src/main.c $(BASE) $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(BASE) $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(BASE) $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
 STORE_TOOL = test/storetool.c $(BASE) $(DB_SRC) $(filter-out src/front/lower.c,$(FRONT))
+MODEL_TOOL = test/modeltool.c $(BASE) $(DB_SRC) $(MODEL_SRC) $(filter-out src/front/lower.c,$(FRONT))
 CHECKER_TOOL = src/db/checkerhashtool.c $(BASE)
 CHECKER_FILES = domain/domain.lang src/db/tree.c src/db/tree.h $(filter-out src/front/lower.c src/front/lower.h,$(wildcard src/front/*.c src/front/*.h))
-HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h)
+HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h src/model/*.h)
 
 .PHONY: build check check-clang clean probe-sqlite
 .DELETE_ON_ERROR:
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/storetool build/checker_hash.h
+build: build/langc build/fronttool build/pathtool build/notraptool build/storetool build/modeltool build/checker_hash.h
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -39,8 +42,12 @@ build/db/%.o: src/db/%.c $(HEADERS) vendor/sqlite/sqlite3.h
 	mkdir -p build/db
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -c -o $@ $<
 
-build/langc: $(SRC) $(HEADERS) build/domain.c build/checker_hash.h $(DB_OBJ) build/probe/sqlite3.o
-	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/langc $(SRC) $(DB_OBJ) build/domain.c build/probe/sqlite3.o
+build/model/%.o: src/model/%.c $(HEADERS) vendor/sqlite/sqlite3.h
+	mkdir -p build/model
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -c -o $@ $<
+
+build/langc: $(SRC) $(HEADERS) build/domain.c build/checker_hash.h $(DB_OBJ) $(MODEL_OBJ) build/probe/sqlite3.o
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/langc $(SRC) $(DB_OBJ) $(MODEL_OBJ) build/domain.c build/probe/sqlite3.o
 
 build/fronttool: $(FRONT_TOOL) $(HEADERS)
 	mkdir -p build
@@ -57,6 +64,10 @@ build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
 build/storetool: test/storetool.c $(BASE) $(DB_OBJ) $(filter-out src/front/lower.c,$(FRONT)) $(HEADERS) build/domain.c build/checker_hash.h build/probe/sqlite3.o
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/storetool test/storetool.c $(BASE) $(DB_OBJ) $(filter-out src/front/lower.c,$(FRONT)) build/domain.c build/probe/sqlite3.o
+
+build/modeltool: test/modeltool.c $(BASE) $(DB_OBJ) $(MODEL_OBJ) $(filter-out src/front/lower.c,$(FRONT)) $(HEADERS) build/domain.c build/checker_hash.h build/probe/sqlite3.o
+	mkdir -p build
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/modeltool test/modeltool.c $(BASE) $(DB_OBJ) $(MODEL_OBJ) $(filter-out src/front/lower.c,$(FRONT)) build/domain.c build/probe/sqlite3.o
 
 # The SQLite amalgamation probe of slice S1. PIN gives the SQLite version.
 SQLITE_FLAGS = -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DISABLE_INTRINSIC
@@ -77,15 +88,16 @@ probe-sqlite: build/probe/sqlite-probe
 	case "$$out" in "PROBE OK "*" foreign_keys 1") ;; *) exit 1 ;; esac
 
 check-clang: build/domain.c build/checker_hash.h
-	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(SRC) $(DB_SRC) build/domain.c
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(SRC) $(DB_SRC) $(MODEL_SRC) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(FRONT_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(STORE_TOOL) build/domain.c
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(MODEL_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(CHECKER_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/storetool build/probe/sqlite-probe check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/storetool build/modeltool build/probe/sqlite-probe check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

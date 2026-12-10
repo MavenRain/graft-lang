@@ -117,6 +117,12 @@ The USER ruled these on 2026-12-09 (S3 STEP 1, one dialog).
   `realIsSet`: finite data with decidable equality). `embed`, `mu` and
   `top_k` are folds over `Code` into those sets. The M1 stored-vector key
   is an assoc-normal-form hash, so the `codeAssoc` case is `refl`.
+- Q-S5-1 (a). Each prompt template is a pinned file in the repository
+  (`models/coderankembed.prompt` and `models/fastapply.prompt`).
+  `model_hash` is a domain-tagged SHA-256 over the model id and the
+  template bytes. Embed input has a cap of the local 2048-token window.
+  `make check` runs only deterministic fault-injected HTTP shims. A live
+  Ollama smoke test is optional and manual.
 
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
@@ -262,8 +268,10 @@ Hugging Face model cards on 2026-12-08 (Q-S1-10 (a)).
   `</updated-code>`. The base model is
   `unsloth/Qwen2.5-Coder-1.5B-Instruct-bnb-4bit`.
 - Limit of this check: the fetch tool gave the card text through a summary
-  model, not as raw bytes. Q-S5-1 in section 11 closes this limit before
-  the first model call.
+  model, not as raw bytes. Q-S5-1 (a) (ruled 2026-12-09) closes this limit:
+  the templates are pinned files in `models/`, their bytes go into
+  `model_hash`, embed input has a cap of 2048 tokens, and the gate uses
+  only fault-injected shims (a live Ollama smoke test is manual).
 - Measured limits of FastApply-1.5B-v1.0 (`project-fastapply-diagnosis`, 47
   calls): 3 calls were byte-exact, and an insert before an existing
   declaration failed 21 of 21. Reading M2 makes these limits safe.
@@ -300,11 +308,13 @@ The USER confirmed each reading below on 2026-12-08 (Q-S1-3 (a)).
   `top_k` over stored vectors and the boundary check, with model outputs as
   witnesses. The EVM contract anchors root hashes and name repoints on chain
   (`tcc-evm-anchor` kit precedent).
-- M7: host model transport uses HTTP to the local Ollama endpoint,
-  ported from the `errand-lang` S5 U8 net shims (`sh_getaddrinfo`,
-  `sh_socket`, `sh_connect`, `sh_getsockopt`, `sh_recv`, `sh_send` with
-  fault injection). A transport failure is a typed value: M2 falls back to
-  the splice filler, and M1 refuses the transaction with a diagnostic.
+- M7: host model transport uses plain HTTP/1.1 to the local Ollama endpoint
+  (`src/model/http.{c,h}`), ported from the `errand-lang` S5 U8 plain-HTTP
+  framing with an in-process `NetOps` shim table (`sh_getaddrinfo`,
+  `sh_socket`, `sh_connect`, `sh_getsockopt`, `sh_poll`, `sh_recv`, `sh_send`,
+  `sh_close`). A transport failure is a typed `ModelFault` value: M2 falls
+  back to the deterministic splice filler, and M1 refuses the transaction with
+  one JSON fault line (`"kind":"model"`) and writes nothing.
 
 ## 7. The base signature (R3, ruled)
 
@@ -514,7 +524,8 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   store definition hash (`Hash`), not `Code`; `Code -> Hash` happens only
   in the store (`add`). (c) Builtins on `Code` that do not reduce on path
   constructors, deferring L1 to S6.
-- Q-S5-1 (section 5). Byte-exact prompt templates. S1 read the model cards
+- Q-S5-1. RULED 2026-12-09 (USER): (a), as section 1 gives it.
+  (section 5). Byte-exact prompt templates. S1 read the model cards
   through a summary tool. (a) S5 stores each prompt template as a file in
   the repository, and the USER confirms the text against the card. (b) The
   USER supplies the raw card files.

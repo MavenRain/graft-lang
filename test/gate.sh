@@ -703,6 +703,67 @@ if [ "$r_s4a" -ne 0 ] || [ "$r_s4e" -ne 0 ] || [ "$r_s4b" -ne 0 ] ||
   fail=$((fail + 1))
 fi
 
+# S5 row 17: R1 static scan of src/model/: zero abort, exit, _Exit, assert,
+# float, double, strtod, strtof, getenv or raise.
+storechecks=$((storechecks + 1))
+scan_m=0
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/model/ >/dev/null 2>"$tmp/scan-m.err" || scan_m=$?
+if [ "$scan_m" -ne 1 ]; then
+  echo "FAIL store S5 model static scan: rc=$scan_m $(head -n 1 "$tmp/scan-m.err")"
+  fail=$((fail + 1))
+fi
+
+# S5 row 18: pinned prompt template hashes (Q-S5-1 (a)).
+storechecks=$((storechecks + 1))
+h_emb=$(shasum -a 256 models/coderankembed.prompt | awk '{print $1}')
+h_app=$(shasum -a 256 models/fastapply.prompt | awk '{print $1}')
+if [ "$h_emb" != "e64d3adb9a1dd8048a8b64ec5499edd0fd19cbdd41333555055be6e54c0599ca" ] ||
+  [ "$h_app" != "c9efad384642559bad7ed24536aa4afcd86ad66556f0daaf13ea10f6cbc5de49" ]; then
+  echo "FAIL store S5 template hashes: emb=$h_emb app=$h_app"
+  fail=$((fail + 1))
+fi
+
+# S5 row 19: deterministic fault-injected HTTP shims, embed L2 quantize,
+# FastApply L2 boundary check/fallback, vectors round-trip and embed lookup.
+storechecks=$((storechecks + 1))
+r_mt=0
+mt_out=$(build/modeltool . "$tmp/s5-model.db" 2>"$tmp/mt.err") || r_mt=$?
+if [ "$r_mt" -ne 0 ] || ! printf '%s\n' "$mt_out" | rg -q '^modeltool: [0-9]+ checks, 0 failed$'; then
+  echo "FAIL store S5 modeltool: rc=$r_mt out='$mt_out' err='$(head -n 1 "$tmp/mt.err")'"
+  fail=$((fail + 1))
+fi
+
+# S5 row 20: langc CLI stored-vector eval (--db) and add --embed-url refusal.
+storechecks=$((storechecks + 1))
+cat >"$tmp/s5-cli.lang" <<'EOF'
+def sz1 : Size := szS sz0
+def sz2 : Size := szS sz1
+def a0 : Code := codeAtom sz0
+def a1 : Code := codeAtom sz1
+def a2 : Code := codeAtom sz2
+def seqLeft : Code := codeNode (codeNode a0 a1) a2
+def seqRight : Code := codeNode a0 (codeNode a1 a2)
+def vLeft : Vec := embed seqLeft
+def vRight : Vec := embed seqRight
+def vUnstored : Vec := embed (codeNode a2 a0)
+EOF
+r_e1=0; e_stub=$(build/langc eval "$tmp/s5-cli.lang" vLeft 2>"$tmp/e1.err") || r_e1=$?
+r_e2=0; e_db_l=$(build/langc eval --db "$tmp/s5-model.db" "$tmp/s5-cli.lang" vLeft 2>"$tmp/e2.err") || r_e2=$?
+r_e3=0; e_db_r=$(build/langc eval --db "$tmp/s5-model.db" "$tmp/s5-cli.lang" vRight 2>"$tmp/e3.err") || r_e3=$?
+r_e4=0; e_st_u=$(build/langc eval "$tmp/s5-cli.lang" vUnstored 2>"$tmp/e4.err") || r_e4=$?
+r_e5=0; e_db_u=$(build/langc eval --db "$tmp/s5-model.db" "$tmp/s5-cli.lang" vUnstored 2>"$tmp/e5.err") || r_e5=$?
+r_bad=0; bad_out=$(build/langc add "$tmp/s5-bad.db" "$tmp/s5-cli.lang" --embed-url https://127.0.0.1:11434 2>"$tmp/ebad.err") || r_bad=$?
+if [ "$r_e1" -ne 0 ] || [ "$r_e2" -ne 0 ] || [ "$r_e3" -ne 0 ] ||
+  [ "$r_e4" -ne 0 ] || [ "$r_e5" -ne 0 ] ||
+  [ "$e_db_l" = "$e_stub" ] || [ "$e_db_l" != "$e_db_r" ] ||
+  [ "$e_db_u" != "$e_st_u" ] ||
+  ! printf '%s\n' "$e_db_l" | rg -q '^vecBits v0000000066664ccc' ||
+  [ "$r_bad" -ne 1 ] || [ -e "$tmp/s5-bad.db" ] ||
+  ! printf '%s\n' "$bad_out" | rg -q '"kind":"model"'; then
+  echo "FAIL store S5 CLI binding: rc=($r_e1,$r_e2,$r_e3,$r_e4,$r_e5,$r_bad) bad='$bad_out'"
+  fail=$((fail + 1))
+fi
+
 echo "store: $storechecks checks"
 
 rm -rf "$tmp"

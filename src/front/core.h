@@ -320,6 +320,12 @@ typedef struct {
   const Value *value; /* computed when first used */
 } DefInfo;
 
+/* Optional read-only stored vector lookup for OP_EMBED_NORM (S5, M1, D6).
+ * NULL during check_program; store-backed eval binds a read-only DB lookup.
+ * Returns 1 and writes 768 int16 lanes to OUT when found, 0 for S4 stub. */
+typedef int (*EmbedLookup)(void *ctx, const unsigned char code_hash[32],
+                           int16_t out[VEC_DIMS]);
+
 /* The checked program and the evaluation state. No global state: every
    function gets this context. */
 typedef struct {
@@ -341,6 +347,8 @@ typedef struct {
   /* Each Glue that a true key reduced, newest first. transp at Glue reads
      them to get A, phi and sys at an end. */
   const struct GlueRec *glue_recs;
+  EmbedLookup embed_lookup;
+  void *embed_ctx;
 } Machine;
 
 /* One Glue that a true key reduced. OUT is the result, a fresh copy of the
@@ -402,5 +410,10 @@ const Core *quote_value(Machine *m, uint32_t level, const Value *v);
    NAME_COUNT. */
 int value_print(Machine *m, const char *const *names, uint32_t name_count, const Value *v, char *buf, size_t cap);
 const char *op_name(const Machine *m, Op op, uint32_t inst, uint32_t field);
+/* Computes the 32-byte assoc-normal-form hash ("graft-lang/code-norm/v1") of
+ * closed Code value V, and optionally writes its canonical token form into
+ * TEXT_OUT[0..TEXT_CAP). Returns 1 if V is closed Code, 0 otherwise. */
+int code_value_norm_hash(Machine *m, const Value *v, unsigned char out[32],
+                         char *text_out, size_t text_cap);
 
 #endif
