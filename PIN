@@ -5,7 +5,7 @@ wasm-validate --version: 1.0.39
 wasm-objdump --version: 1.0.39
 wat2wasm --version: 1.0.39
 The gate uses node, wasm-validate, wasm-objdump and wat2wasm from /opt/homebrew/bin.
-Validation: make check GREEN on 2026-12-09 (35 Wasm modules valid and notraptool clean, 2333 differential cases, 0 mismatches, 0 traps, SQLite 3.54.1 probe OK, 15 S3 store checks).
+Validation: make check GREEN on 2026-12-09 (32 examples, 16 parse, 145 check, 8 kit-only, 130 evals, 35 Wasm modules valid and notraptool clean, 2332 differential cases, 0 mismatches, 0 traps, SQLite 3.54.1 probe OK, 16 store checks).
 sqlite: 3.54.1 amalgamation in vendor/sqlite (sqlite3.c, sqlite3.h, sqlite3ext.h)
 sqlite url: https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
 sqlite zip size: 2990966 bytes

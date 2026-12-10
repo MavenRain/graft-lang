@@ -1,0 +1,2 @@
+-- sim requires two Vec arguments, not Real.
+def badSim : Real := sim realZero vecZero

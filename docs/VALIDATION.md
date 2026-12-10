@@ -3,27 +3,55 @@
 Date: 2026-12-09. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
 `1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`. Host
-executable: `build/langc` on S2 commit `fb52e86` with slice S3 changes on
+executable: `build/langc` on S3 commit `eabca38` with slice S4 changes on
 disk.
 
-`make clean && make check` passes (`graft-lang-work/s3/S3-gate.log`): it
+`make clean && make check` passes (`graft-lang-work/s4/S4-gate.log`): it
 builds `build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
 `build/storetool`, `build/checkerhashtool`, `build/checker_hash.h` and
 `build/probe/sqlite-probe` with TinyCC (`-std=c99 -Wall -Werror`), runs
 Clang syntax and warning checks (`-std=c99 -Wall -Wextra -Wswitch-enum
 -Werror`) across all seven targets, and runs `test/gate.sh`, `test/review.sh`,
-`build/fronttool` and `build/pathtool`. Counts: 32 examples (0 failed), 17
-parse refusals, 173 check refusals, 10 kit-only refusals, 1 time hint, 113
+`build/fronttool` and `build/pathtool`. Counts: 32 examples (0 failed), 16
+parse refusals, 145 check refusals, 8 kit-only refusals, 1 time hint, 130
 evals, 1 build check, 32 IR lowerings, 6 IR refusals, 2 golden IR lowerings,
-4 notrap module checks, 10 notrap bad rows (including unguarded
+3 notrap module checks, 10 notrap bad rows (including unguarded
 `div_u`/`rem_u` and `i64.div_s` `0x7F`), 12 spine evals, 35 validated and
-`notraptool`-clean Wasm modules, 2333 differential cases with 0 mismatches
+`notraptool`-clean Wasm modules, 2332 differential cases with 0 mismatches
 and 0 traps, the SQLite `3.54.1` probe (`user_version 1`, `tables 6`,
-`defs 1`, `foreign_keys 1`), 15 S3 store checks, the dash scan (0 U+2013 or
-U+2014 outside `design/DESIGN.md`), review regressions, domain regressions
-(`build/fronttool`) and path regressions (`build/pathtool`), with 0 failures.
+`defs 1`, `foreign_keys 1`), 16 store checks (15 S3 checks plus S4 guest and
+kit `export` -> `add` round-trips with `checker_hash` match), the dash scan
+(0 U+2013 or U+2014 outside `design/DESIGN.md`), review regressions, domain
+regressions (`build/fronttool`) and path regressions (`build/pathtool`), with
+0 failures.
 
-The S3 slice (`Q-S3-1 (a)` and `Q-S3-2 (a)`) links vendored SQLite `3.54.1`
+The S4 slice (`Q-S4-1 (a)` and `Q-S4-2 (a)`) prunes the five unused pontoon
+checks kept under `Q-S2-6 (a)` (`REFUSE_LAW` + `sealed`/`law`, `REFUSE_SIG`
+tables while keeping the Orbit/DAO splice, `state`/`history` `REFUSE_STATE`/
+`REFUSE_HISTORY_WRITE`, and `Map K V` `OP_KMAP*`/`REFUSE_MAP`) without
+weakening Cubical TT, R1 no-trap, cofamily/cocell `REFUSE_CELL` or S3 store
+invariants, and implements the model-free `graft-lang` base signature in
+`domain/domain.lang`, `src/front/` and `src/db/export.c`: guest `Real`
+(exact signed `i64`, no float), guest `Vec` (768 x `int16` packed as 192
+`u64` words), total set proofs `realIsSet` and `vecIsSet`, `Code` extended
+with `codeAtom` and `codeNorm` (`codeAssoc` = `refl`), `Meaning`/`mu`,
+`embed` (deterministic SHA-256 M1 stub over assoc-normal-form tokens), exact
+`sim` (`|sim| <= 768 * 2^30`), `Codebase`/`range : Codebase -> FreeMon Code`,
+statically bounded `TopK : Size -> Type 0` and `top_k`/`retrieve` with
+SHA-256 hash tie-break, `apply` (M2 checked candidate + deterministic splice
+fallback with L2 boundary slices `codeOn`/`codeOff`), cubical `hcomp` filler
+`applyFill`, `compPath`/`compPathAssoc`, and pure model-free `rewrite`.
+Verified by `examples/base-signature.lang`, `examples/sim-bounds.lang`,
+`examples/codebase.lang`, 6 S4 refusal tests (`s4-*.lang`), 18 new eval rows,
+`test/ir/base-sim.lang`, `test/fronttool.c` S4 round-trips and store row 16
+(`export` -> `add` identical hashes for both guest and kit S4 programs).
+
+S4 review also covers zero-limit rewrites, preservation of unselected
+entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
+syntax preserves large scores and nonuniform vectors during export and
+re-import, including normalized proof types.
+
+The S3 slice (`eabca38`, `Q-S3-1 (a)` and `Q-S3-2 (a)`) links vendored SQLite `3.54.1`
 into `build/langc` and `build/storetool`, shares the verbatim 6-table schema
 in `src/db/schema.h` between `src/db/db.c` and `probe/sqlite-probe.c`, adds
 domain-tagged SHA-256 hashing (`src/base/sha256.{c,h}`, tags

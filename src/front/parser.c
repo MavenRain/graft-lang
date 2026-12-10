@@ -155,11 +155,8 @@ static int starts_atom(TokKind kind) {
     case TOK_KW_FUN:
     case TOK_KW_FAMILY:
     case TOK_KW_AXIOM:
-    case TOK_KW_STATE:
     case TOK_KW_AND:
     case TOK_KW_COFAMILY:
-    case TOK_KW_SEALED:
-    case TOK_KW_LAW:
       return 0;
   }
   return 0;
@@ -391,11 +388,8 @@ static const Term *parse_atom(Parser *p) {
     case TOK_KW_FUN:
     case TOK_KW_FAMILY:
     case TOK_KW_AXIOM:
-    case TOK_KW_STATE:
     case TOK_KW_AND:
     case TOK_KW_COFAMILY:
-    case TOK_KW_SEALED:
-    case TOK_KW_LAW:
       break;
   }
   fail_at(p, tok, "a term");
@@ -467,23 +461,12 @@ static const Term *parse_term(Parser *p) {
   return term;
 }
 
-/* `history (` marks the fields of the next group in the state form (slice
-   K3a). It is not a keyword: `history` stays a legal name. */
-static int at_history(const Parser *p) {
-  const Token *tok = cur(p);
-  return tok->kind == TOK_IDENT && tok->len == 7u && memcmp(tok->text, "history", 7u) == 0
-      && peek_at(p, 1)->kind == TOK_LPAREN;
-}
-
-/* MARKS is 1 for the constructor fields of the state form. */
-static int parse_fields(Parser *p, int marks, const Field **out, size_t *out_count) {
+static int parse_fields(Parser *p, const Field **out, size_t *out_count) {
   Field *items = NULL;
   size_t count = 0;
   size_t cap = 0;
-  while (at_binder_group(p) || (marks && at_history(p))) {
+  while (at_binder_group(p)) {
     Binders b;
-    int history = marks && at_history(p);
-    if (history) bump(p);
     if (!parse_group(p, &b)) return 0;
     for (size_t i = 0; i < b.count; i++) {
       items = grow(p, items, count, &cap, sizeof *items);
@@ -492,7 +475,6 @@ static int parse_fields(Parser *p, int marks, const Field **out, size_t *out_cou
       items[count].type = b.type;
       items[count].line = b.tok->line;
       items[count].col = b.tok->col;
-      items[count].history = history;
       count++;
     }
   }
@@ -534,7 +516,7 @@ static int parse_family(Parser *p, Decl *d) {
   d->name = take_name(p, "a family name");
   if (d->name == NULL) return 0;
   p->def = d->name;
-  if (!parse_fields(p, 0, &d->params, &d->param_count)) return 0;
+  if (!parse_fields(p, &d->params, &d->param_count)) return 0;
   d->index = eat(p, TOK_COLON) ? parse_term(p) : NULL;
   if ((d->index == NULL && p->diag->set) || !expect(p, TOK_DEFINE, "':='")) return 0;
   Ctor *ctors = NULL;
@@ -548,7 +530,7 @@ static int parse_family(Parser *p, Decl *d) {
     ctor->line = cur(p)->line;
     ctor->col = cur(p)->col;
     ctor->name = take_name(p, "a constructor name");
-    if (ctor->name == NULL || !parse_fields(p, d->is_state, &ctor->fields, &ctor->field_count)) return 0;
+    if (ctor->name == NULL || !parse_fields(p, &ctor->fields, &ctor->field_count)) return 0;
     ctor->result = eat(p, TOK_COLON) ? parse_term(p) : NULL;
     if (ctor->result == NULL && p->diag->set) return 0;
     ctor->boundary = at(p, TOK_LBRACKET) ? parse_system(p) : NULL;
@@ -563,7 +545,7 @@ static int parse_family(Parser *p, Decl *d) {
    block that FIRST starts. Only a `family` declaration starts a block; a
    `cofamily` is parsed with its block so that the checker refuses it (S4). */
 static int at_and(const Parser *p, const Decl *first) {
-  return at(p, TOK_KW_AND) && (first->kind == DECL_FAMILY || first->kind == DECL_COFAMILY) && !first->is_state;
+  return at(p, TOK_KW_AND) && (first->kind == DECL_FAMILY || first->kind == DECL_COFAMILY);
 }
 
 static int parse_and(Parser *p, Decl *d) {
@@ -572,9 +554,6 @@ static int parse_and(Parser *p, Decl *d) {
   d->origin = p->origin;
   d->line = tok->line;
   d->col = tok->col;
-  d->is_state = 0;
-  d->is_sealed = 0;
-  d->is_law = 0;
   return parse_family(p, d);
 }
 
@@ -584,24 +563,10 @@ static int parse_decl(Parser *p, Decl *d) {
   d->origin = p->origin;
   d->line = tok->line;
   d->col = tok->col;
-  d->is_state = tok->kind == TOK_KW_STATE;
-  d->is_sealed = 0;
-  d->is_law = 0;
   switch (tok->kind) {
-    /* `sealed family` and `law def` (S5): domain-only modifiers; the
-       checker refuses them in a program (REFUSE_DATA). */
-    case TOK_KW_SEALED:
-      bump(p);
-      d->is_sealed = 1;
-      return at(p, TOK_KW_FAMILY) ? parse_family(p, d) : fail_at(p, cur(p), "'family' after 'sealed'");
-    case TOK_KW_LAW:
-      bump(p);
-      d->is_law = 1;
-      return at(p, TOK_KW_DEF) ? parse_def(p, d) : fail_at(p, cur(p), "'def' after 'law'");
     case TOK_KW_DEF: return parse_def(p, d);
     case TOK_KW_AXIOM: return parse_axiom(p, d);
     case TOK_KW_FAMILY:
-    case TOK_KW_STATE:
     case TOK_KW_COFAMILY: return parse_family(p, d);
     case TOK_EOF:
     case TOK_IDENT:
@@ -628,7 +593,7 @@ static int parse_decl(Parser *p, Decl *d) {
     case TOK_KW_AND:
       break;
   }
-  return fail_at(p, tok, "'def', 'axiom', 'family', 'cofamily', 'state', 'sealed' or 'law'");
+  return fail_at(p, tok, "'def', 'axiom', 'family' or 'cofamily'");
 }
 
 int parse_source(Arena *arena, const char *source, Origin origin, const TokenList *toks, DeclList *list, Diag *diag) {

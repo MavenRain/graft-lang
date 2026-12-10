@@ -1,0 +1,3 @@
+-- Static k bound mismatch in top_k (Q-S1-5 (a)): TopK (szS sz0) is not TopK (szS (szS sz0)).
+def badTopK : TopK (szS (szS sz0)) :=
+  top_k (szS sz0) (fun (_ : Code) => realZero) (fmEta Code codeLeaf)

@@ -1,0 +1,2 @@
+-- realOf takes a kit Nat literal and is kit-only (REFUSE_KIT in guest mode).
+def r : Real := realOf 1

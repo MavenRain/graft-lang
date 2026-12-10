@@ -1,6 +1,7 @@
 /* The evaluator, the conversion test, quote and the printer (see
    front/core.h). SHARED by the tcc kits. */
 #include "front/core.h"
+#include "base/sha256.h"
 
 #include <string.h>
 
@@ -23,15 +24,23 @@ static const char *const OP_NAMES[] = {
   [OP_NAT_EQ] = "natEq", [OP_NAT_LE] = "natLe",
   [OP_FLAG_IF] = "flagIf",
   [OP_NAT_DIV] = "natDiv", [OP_NAT_MOD] = "natMod", [OP_FM_LEN] = "len",
-  [OP_PROJ] = "?", [OP_KMAP] = "Map", [OP_KMAP_OF] = "mapOf",
-  [OP_KMAP_GET] = "mapGet", [OP_KMAP_SET] = "mapSet",
+  [OP_PROJ] = "?",
   [OP_INTERVAL] = "I", [OP_TRANSP] = "transp",
   [OP_SYSTEM] = "system", [OP_HCOMP] = "hcomp", [OP_FIN] = "Fin",
   [OP_FIN_ADD] = "finAdd", [OP_FIN_NEG] = "finNeg", [OP_FIN_CASE] = "finCase",
   [OP_GLUE] = "Glue", [OP_GLUE_ELEM] = "glue", [OP_UNGLUE] = "unglue",
   [OP_NONZERO] = "NonZero", [OP_NONZERO_OF] = "nonZero", [OP_NONZERO_VALUE] = "nonZeroValue",
   [OP_ADD_FITS] = "AddFits", [OP_MUL_FITS] = "MulFits", [OP_FITS] = "fits",
-  [OP_ADD_FITS_OF] = "addFits", [OP_MUL_FITS_OF] = "mulFits", [OP_NAT_MUL] = "natMul"
+  [OP_ADD_FITS_OF] = "addFits", [OP_MUL_FITS_OF] = "mulFits", [OP_NAT_MUL] = "natMul",
+  [OP_REAL] = "Real", [OP_REAL_VAL] = "realVal", [OP_REAL_ZERO] = "realZero",
+  [OP_REAL_OF] = "realOf", [OP_REAL_FROM_SIZE] = "realFromSize",
+  [OP_REAL_NEG] = "realNeg", [OP_REAL_LE] = "realLe", [OP_REAL_SQUASH] = "realSquash",
+  [OP_VEC] = "Vec", [OP_VEC_VAL] = "vecVal", [OP_VEC_ZERO] = "vecZero",
+  [OP_VEC_FILL] = "vecFill", [OP_VEC_AXIS] = "vecAxis", [OP_VEC_AT] = "vecAt",
+  [OP_VEC_SQUASH] = "vecSquash",
+  [OP_SIM] = "sim", [OP_EMBED_NORM] = "embedNorm", [OP_TOP_K] = "top_k",
+  [OP_APPLY] = "apply", [OP_CODE_ON] = "codeOn", [OP_CODE_OFF] = "codeOff",
+  [OP_REWRITE_ENTRIES] = "rewriteEntries"
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -48,14 +57,23 @@ static const unsigned char OP_ARITY[] = {
   [OP_PAYLOAD] = 1, [OP_NAT_ADD] = 3, [OP_NAT_SUB] = 2,
   [OP_NAT_EQ] = 2, [OP_NAT_LE] = 2, [OP_FLAG_IF] = 3,
   [OP_NAT_DIV] = 2, [OP_NAT_MOD] = 2, [OP_FM_LEN] = 2,
-  [OP_PROJ] = 1, [OP_KMAP] = 2, [OP_KMAP_OF] = VARIES, [OP_KMAP_GET] = 3, [OP_KMAP_SET] = 4,
+  [OP_PROJ] = 1,
   [OP_INTERVAL] = 0, [OP_TRANSP] = 3,
   [OP_SYSTEM] = VARIES, [OP_HCOMP] = 4, [OP_FIN] = 1, [OP_FIN_ADD] = 3,
   [OP_FIN_NEG] = 2, [OP_FIN_CASE] = VARIES, [OP_GLUE] = 3, [OP_GLUE_ELEM] = 3,
   [OP_UNGLUE] = 4,
   [OP_NONZERO] = 1, [OP_NONZERO_OF] = 1, [OP_NONZERO_VALUE] = 1,
   [OP_ADD_FITS] = 2, [OP_MUL_FITS] = 2, [OP_FITS] = 0, [OP_ADD_FITS_OF] = 2,
-  [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3
+  [OP_MUL_FITS_OF] = 2, [OP_NAT_MUL] = 3,
+  [OP_REAL] = 0, [OP_REAL_VAL] = 1, [OP_REAL_ZERO] = 0,
+  [OP_REAL_OF] = 1, [OP_REAL_FROM_SIZE] = 1,
+  [OP_REAL_NEG] = 1, [OP_REAL_LE] = 2, [OP_REAL_SQUASH] = 6,
+  [OP_VEC] = 0, [OP_VEC_VAL] = VEC_WORDS, [OP_VEC_ZERO] = 0,
+  [OP_VEC_FILL] = 1, [OP_VEC_AXIS] = 2, [OP_VEC_AT] = 2,
+  [OP_VEC_SQUASH] = 6,
+  [OP_SIM] = 2, [OP_EMBED_NORM] = 1, [OP_TOP_K] = 3,
+  [OP_APPLY] = 4, [OP_CODE_ON] = 3, [OP_CODE_OFF] = 3,
+  [OP_REWRITE_ENTRIES] = 6
 };
 
 typedef enum {
@@ -1432,72 +1450,773 @@ static const Value *reduce_proj(Machine *m, uint32_t inst, uint32_t field, const
   return at < x->argc ? x->args[at] : internal(m, "a projection of a missing field");
 }
 
-/* Slice K4a0. The zero value of the word type V: a key with no value gives it. */
-static const Value *kmap_zero(Machine *m, const Value *v) {
-  if (val_is(v, OP_FLAG))
-    return flag(m, 0);
-  return val_is(v, OP_NAT) ? val_nat(m, 0) : internal(m, "a map value type that is not Nat or Flag");
+/* graft S4 (Q-S4-1 (a), Q-S4-2 (a), M3): exact signed 64-bit Real and
+   768 x int16 fixed-point Vec (packed as 192 u64 words). */
+static const Value *val_real(Machine *m, int64_t x) {
+  const Value *bits = val_nat(m, (uint64_t)x);
+  return bits == NULL ? NULL : make(m, VAL_OP, OP_REAL_VAL, 0, 1, bits, NULL, NULL);
 }
 
-static int kmap_is_zero(const Value *v) {
-  return (v->kind == VAL_NAT && v->nat == 0u) || val_is(v, OP_FLAG_NO);
+static int real_bits(const Value *v, int64_t *out) {
+  if (!val_is(v, OP_REAL_VAL) || v->argc != 1u || v->args[0]->kind != VAL_NAT)
+    return 0;
+  *out = (int64_t)v->args[0]->nat;
+  return 1;
 }
 
-/* -1, 0 or 1. A key is a Nat. */
-static int kmap_cmp(const Value *a, const Value *b) {
-  return a->nat < b->nat ? -1 : a->nat > b->nat ? 1 : 0;
+static int16_t clamp_i16(int64_t x) {
+  if (x < -32768) return -32768;
+  if (x > 32767) return 32767;
+  return (int16_t)x;
 }
 
-/* mapGet V m k: the value at K, or the zero value of V. */
-static const Value *reduce_kmap_get(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *out;
-  uint32_t i;
-  if (blocked(m, a[1], OP_KMAP_GET, 0, 0, a, n, &out) || blocked(m, a[2], OP_KMAP_GET, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(a[1], OP_KMAP_OF))
-    return internal(m, "a mapGet of a value that is not a map");
-  for (i = 0; i + 1u < a[1]->argc; i += 2u) {
-    if (kmap_cmp(a[1]->args[i], a[2]) == 0)
-      return a[1]->args[i + 1u];
-  }
-  return kmap_zero(m, a[0]);
-}
-
-/* mapSet V m k v: the map with V at K. The keys stay in order and a zero
-   value removes the key, so the form is canonical and conversion is
-   structural. */
-static const Value *reduce_kmap_set(Machine *m, const Value *const *a, uint32_t n) {
-  const Value *map = a[1];
-  const Value **items;
-  const Value *out;
-  uint32_t count = 0;
-  uint32_t i;
-  int placed;
-  if (blocked(m, map, OP_KMAP_SET, 0, 0, a, n, &out) || blocked(m, a[2], OP_KMAP_SET, 0, 0, a, n, &out) || blocked(m, a[3], OP_KMAP_SET, 0, 0, a, n, &out))
-    return out;
-  if (!val_is(map, OP_KMAP_OF))
-    return internal(m, "a mapSet of a value that is not a map");
-  items = arena_alloc(m->arena, ((size_t)map->argc + 2u) * sizeof *items);
-  if (items == NULL)
+static const Value *val_vec(Machine *m, const int16_t comps[VEC_DIMS]) {
+  const Value **words = arena_alloc(m->arena, VEC_WORDS * sizeof *words);
+  uint32_t w;
+  if (words == NULL)
     return oom(m);
-  placed = kmap_is_zero(a[3]);
-  for (i = 0; i + 1u < map->argc; i += 2u) {
-    int order = kmap_cmp(map->args[i], a[2]);
-    if (order > 0 && !placed) {
-      items[count++] = a[2];
-      items[count++] = a[3];
-      placed = 1;
-    }
-    if (order != 0) {
-      items[count++] = map->args[i];
-      items[count++] = map->args[i + 1u];
+  for (w = 0; w < VEC_WORDS; w++) {
+    uint64_t u0 = (uint16_t)comps[4u * w];
+    uint64_t u1 = (uint16_t)comps[4u * w + 1u];
+    uint64_t u2 = (uint16_t)comps[4u * w + 2u];
+    uint64_t u3 = (uint16_t)comps[4u * w + 3u];
+    uint64_t packed = u0 | (u1 << 16u) | (u2 << 32u) | (u3 << 48u);
+    words[w] = val_nat(m, packed);
+    if (words[w] == NULL)
+      return NULL;
+  }
+  return val_op(m, VAL_OP, OP_VEC_VAL, 0, 0, words, VEC_WORDS);
+}
+
+static int vec_unpack(const Value *v, int16_t out[VEC_DIMS]) {
+  uint32_t w;
+  if (!val_is(v, OP_VEC_VAL) || v->argc != VEC_WORDS)
+    return 0;
+  for (w = 0; w < VEC_WORDS; w++) {
+    uint64_t packed;
+    uint32_t k;
+    if (v->args[w]->kind != VAL_NAT)
+      return 0;
+    packed = v->args[w]->nat;
+    for (k = 0; k < 4u; k++) {
+      uint16_t u = (uint16_t)((packed >> (k * 16u)) & 0xffffu);
+      int32_t s = u >= 32768u ? (int32_t)u - 65536 : (int32_t)u;
+      out[4u * w + k] = (int16_t)s;
     }
   }
-  if (!placed) {
-    items[count++] = a[2];
-    items[count++] = a[3];
+  return 1;
+}
+
+/* 1 when V is a closed Size (sz0 / szS chain), setting *OUT. 0 when open. */
+static int size_decode(const Machine *m, const Value *v, uint64_t *out) {
+  uint64_t n = 0;
+  while (v != NULL && val_is(v, OP_CTOR) && v->inst < m->ctor_count) {
+    const char *name = m->ctors[v->inst].name;
+    if (strcmp(name, "sz0") == 0) {
+      *out = n;
+      return 1;
+    }
+    if (strcmp(name, "szS") == 0 && v->argc == 1u) {
+      n++;
+      v = v->args[0];
+      continue;
+    }
+    return 0;
   }
-  return val_op(m, VAL_OP, OP_KMAP_OF, 0, 0, items, count);
+  return 0;
+}
+
+static const Value *reduce_real_of(Machine *m, const Value *const *a, uint32_t n) {
+  const Value *out;
+  if (blocked(m, a[0], OP_REAL_OF, 0, 0, a, n, &out))
+    return out;
+  if (a[0]->kind != VAL_NAT)
+    return val_op(m, VAL_STUCK, OP_REAL_OF, 0, 0, a, n);
+  return val_real(m, a[0]->nat > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)a[0]->nat);
+}
+
+static const Value *reduce_real_from_size(Machine *m, const Value *const *a, uint32_t n) {
+  uint64_t v = 0;
+  if (!size_decode(m, a[0], &v))
+    return val_op(m, VAL_STUCK, OP_REAL_FROM_SIZE, 0, 0, a, n);
+  return val_real(m, v > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)v);
+}
+
+static const Value *reduce_real_neg(Machine *m, const Value *const *a, uint32_t n) {
+  int64_t x = 0;
+  if (!real_bits(a[0], &x))
+    return val_op(m, VAL_STUCK, OP_REAL_NEG, 0, 0, a, n);
+  if (x == INT64_MIN)
+    return val_real(m, INT64_MAX);
+  return val_real(m, (int64_t)(0u - (uint64_t)x));
+}
+
+static const Value *reduce_real_le(Machine *m, const Value *const *a, uint32_t n) {
+  int64_t x = 0;
+  int64_t y = 0;
+  if (!real_bits(a[0], &x) || !real_bits(a[1], &y))
+    return val_op(m, VAL_STUCK, OP_REAL_LE, 0, 0, a, n);
+  return make(m, VAL_OP, x <= y ? OP_INL : OP_INR, 0, 1, constant(m, OP_UNIT_VAL), NULL, NULL);
+}
+
+/* realSquash / vecSquash x y p q i j: reduces on all four faces. */
+static const Value *reduce_squash(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  if (ival_is_end(a[4], 0))
+    return path_apply(m, a[2], a[5], a[0], a[1]);
+  if (ival_is_end(a[4], 1))
+    return path_apply(m, a[3], a[5], a[0], a[1]);
+  if (ival_is_end(a[5], 0))
+    return a[0];
+  if (ival_is_end(a[5], 1))
+    return a[1];
+  return val_op(m, VAL_OP, op, 0, 0, a, n);
+}
+
+static const Value *reduce_vec_zero(Machine *m) {
+  int16_t comps[VEC_DIMS];
+  memset(comps, 0, sizeof comps);
+  return val_vec(m, comps);
+}
+
+static const Value *reduce_vec_fill(Machine *m, const Value *const *a, uint32_t n) {
+  int64_t x = 0;
+  int16_t comps[VEC_DIMS];
+  int16_t c;
+  uint32_t i;
+  if (!real_bits(a[0], &x))
+    return val_op(m, VAL_STUCK, OP_VEC_FILL, 0, 0, a, n);
+  c = clamp_i16(x);
+  for (i = 0; i < VEC_DIMS; i++)
+    comps[i] = c;
+  return val_vec(m, comps);
+}
+
+static const Value *reduce_vec_axis(Machine *m, const Value *const *a, uint32_t n) {
+  uint64_t idx = 0;
+  int64_t x = 0;
+  int16_t comps[VEC_DIMS];
+  if (!size_decode(m, a[0], &idx) || !real_bits(a[1], &x))
+    return val_op(m, VAL_STUCK, OP_VEC_AXIS, 0, 0, a, n);
+  memset(comps, 0, sizeof comps);
+  comps[idx % VEC_DIMS] = clamp_i16(x);
+  return val_vec(m, comps);
+}
+
+static const Value *reduce_vec_at(Machine *m, const Value *const *a, uint32_t n) {
+  uint64_t idx = 0;
+  int16_t comps[VEC_DIMS];
+  if (!size_decode(m, a[0], &idx) || !vec_unpack(a[1], comps))
+    return val_op(m, VAL_STUCK, OP_VEC_AT, 0, 0, a, n);
+  return val_real(m, (int64_t)comps[idx % VEC_DIMS]);
+}
+
+/* Exact 64-bit integer dot product over 768 int16 components (M3).
+   Bound: |sim| <= 768 * 2^30 < 2^40, no float, no overflow. */
+static const Value *reduce_sim(Machine *m, const Value *const *a, uint32_t n) {
+  int16_t ca[VEC_DIMS];
+  int16_t cb[VEC_DIMS];
+  int64_t acc = 0;
+  uint32_t i;
+  if (!vec_unpack(a[0], ca) || !vec_unpack(a[1], cb))
+    return val_op(m, VAL_STUCK, OP_SIM, 0, 0, a, n);
+  for (i = 0; i < VEC_DIMS; i++)
+    acc += (int64_t)ca[i] * (int64_t)cb[i];
+  return val_real(m, acc);
+}
+
+static uint32_t find_ctor_by_name(const Machine *m, const char *name) {
+  uint32_t i;
+  for (i = 0; i < m->ctor_count; i++)
+    if (m->ctors[i].name != NULL && strcmp(m->ctors[i].name, name) == 0)
+      return i;
+  return UINT32_MAX;
+}
+
+static int tok_push(Machine *m, uint64_t **buf, uint32_t *len, uint32_t *cap, uint64_t tok) {
+  if (*len == *cap) {
+    uint32_t next = *cap == 0u ? 16u : *cap * 2u;
+    uint64_t *grown = arena_alloc(m->arena, (size_t)next * sizeof *grown);
+    if (grown == NULL) {
+      oom(m);
+      return 0;
+    }
+    if (*len > 0u)
+      memcpy(grown, *buf, (size_t)(*len) * sizeof *grown);
+    *buf = grown;
+    *cap = next;
+  }
+  (*buf)[(*len)++] = tok;
+  return 1;
+}
+
+static int code_tok_decode(const Machine *m, const Value *v, uint64_t *out) {
+  const char *name;
+  uint64_t id = 0;
+  if (!val_is(v, OP_CTOR) || v->inst >= m->ctor_count)
+    return 0;
+  name = m->ctors[v->inst].name;
+  if (strcmp(name, "tokLeaf") == 0) {
+    *out = 0u;
+    return 1;
+  }
+  if (strcmp(name, "tokAtom") == 0 && v->argc == 1u && size_decode(m, v->args[0], &id) && id < UINT64_MAX) {
+    *out = id + 1u;
+    return 1;
+  }
+  return 0;
+}
+
+/* Decode closed CodeNorm into token array. Returns 1 on closed, 0 on open, -1 on OOM/error. */
+static int code_norm_decode(Machine *m, const Value *v, uint64_t **out, uint32_t *out_len) {
+  uint64_t *buf = NULL;
+  uint32_t len = 0;
+  uint32_t cap = 0;
+  while (v != NULL) {
+    const char *name;
+    uint64_t tok = 0;
+    if (val_is(v, OP_HCOMP) && v->argc == 4u && ival_is_end(v->args[1], 0)) {
+      v = v->args[3];
+      continue;
+    }
+    if (!val_is(v, OP_CTOR) || v->inst >= m->ctor_count)
+      return 0;
+    name = m->ctors[v->inst].name;
+    if (strcmp(name, "normNil") == 0) {
+      *out = buf;
+      *out_len = len;
+      return 1;
+    }
+    if (strcmp(name, "normCons") == 0 && v->argc == 2u) {
+      if (!code_tok_decode(m, v->args[0], &tok))
+        return 0;
+      if (!tok_push(m, &buf, &len, &cap, tok))
+        return -1;
+      v = v->args[1];
+      continue;
+    }
+    return 0;
+  }
+  return 0;
+}
+
+/* Flatten Code up to codeAssoc into its canonical assoc-normal-form tokens.
+   Returns 1 on closed (or codeAssoc of closed), 0 on open/squash, -1 on error. */
+static int code_flatten(Machine *m, const Value *v, uint64_t **buf, uint32_t *len, uint32_t *cap) {
+  const char *name;
+  uint64_t id = 0;
+  int r;
+  if (v == NULL)
+    return -1;
+  if (val_is(v, OP_HCOMP) && v->argc == 4u && ival_is_end(v->args[1], 0))
+    return code_flatten(m, v->args[3], buf, len, cap);
+  if (!val_is(v, OP_CTOR) || v->inst >= m->ctor_count)
+    return 0;
+  if (!enter(m))
+    return -1;
+  name = m->ctors[v->inst].name;
+  if (strcmp(name, "codeLeaf") == 0) {
+    r = tok_push(m, buf, len, cap, 0u) ? 1 : -1;
+  } else if (strcmp(name, "codeAtom") == 0 && v->argc == 1u) {
+    if (!size_decode(m, v->args[0], &id) || id == UINT64_MAX)
+      r = 0;
+    else
+      r = tok_push(m, buf, len, cap, id + 1u) ? 1 : -1;
+  } else if (strcmp(name, "codeNode") == 0 && v->argc == 2u) {
+    r = code_flatten(m, v->args[0], buf, len, cap);
+    if (r == 1)
+      r = code_flatten(m, v->args[1], buf, len, cap);
+  } else if (strcmp(name, "codeAssoc") == 0 && v->argc == 4u) {
+    r = code_flatten(m, v->args[0], buf, len, cap);
+    if (r == 1)
+      r = code_flatten(m, v->args[1], buf, len, cap);
+    if (r == 1)
+      r = code_flatten(m, v->args[2], buf, len, cap);
+  } else {
+    r = 0;
+  }
+  m->depth--;
+  return r;
+}
+
+static void put_le64(unsigned char out[8], uint64_t x) {
+  uint32_t i;
+  for (i = 0; i < 8u; i++)
+    out[i] = (unsigned char)((x >> (i * 8u)) & 0xffu);
+}
+
+static void code_hash_tokens(const uint64_t *toks, uint32_t len, unsigned char digest[SHA256_DIGEST]) {
+  Sha256Ctx ctx;
+  unsigned char le[8];
+  uint32_t i;
+  sha256_init_tag(&ctx, "graft-lang/code-norm/v1");
+  put_le64(le, (uint64_t)len);
+  sha256_update(&ctx, le, 8u);
+  for (i = 0; i < len; i++) {
+    put_le64(le, toks[i]);
+    sha256_update(&ctx, le, 8u);
+  }
+  sha256_final(&ctx, digest);
+}
+
+/* M1 deterministic stub: SHA-256 over assoc-normal-form tokens -> 768 x int16. */
+static const Value *reduce_embed_norm(Machine *m, const Value *const *a, uint32_t n) {
+  uint64_t *toks = NULL;
+  uint32_t len = 0;
+  int st = code_norm_decode(m, a[0], &toks, &len);
+  unsigned char seed[SHA256_DIGEST];
+  int16_t comps[VEC_DIMS];
+  uint32_t blk;
+  if (st < 0)
+    return NULL;
+  if (st == 0)
+    return val_op(m, VAL_STUCK, OP_EMBED_NORM, 0, 0, a, n);
+  code_hash_tokens(toks, len, seed);
+  for (blk = 0; blk < 48u; blk++) {
+    Sha256Ctx ctx;
+    unsigned char block[SHA256_DIGEST];
+    unsigned char idx_bytes[4];
+    uint32_t j;
+    idx_bytes[0] = (unsigned char)(blk & 0xffu);
+    idx_bytes[1] = 0;
+    idx_bytes[2] = 0;
+    idx_bytes[3] = 0;
+    sha256_init_tag(&ctx, "graft-lang/embed-stub/v1");
+    sha256_update(&ctx, seed, SHA256_DIGEST);
+    sha256_update(&ctx, idx_bytes, 4u);
+    sha256_final(&ctx, block);
+    for (j = 0; j < 16u; j++) {
+      uint16_t u = (uint16_t)block[2u * j] | ((uint16_t)block[2u * j + 1u] << 8u);
+      int32_t s = u >= 32768u ? (int32_t)u - 65536 : (int32_t)u;
+      comps[16u * blk + j] = (int16_t)(s / 16);
+    }
+  }
+  return val_vec(m, comps);
+}
+
+static const Value *build_size(Machine *m, uint64_t n) {
+  uint32_t c_sz0 = find_ctor_by_name(m, "sz0");
+  uint32_t c_szS = find_ctor_by_name(m, "szS");
+  const Value *v;
+  uint64_t i;
+  if (c_sz0 == UINT32_MAX || c_szS == UINT32_MAX)
+    return internal(m, "Size constructors missing");
+  v = val_op(m, VAL_OP, OP_CTOR, c_sz0, 0, NULL, 0);
+  for (i = 0; i < n && v != NULL; i++)
+    v = make(m, VAL_OP, OP_CTOR, c_szS, 1, v, NULL, NULL);
+  return v;
+}
+
+static const Value *build_code_norm(Machine *m, const uint64_t *toks, uint32_t len) {
+  uint32_t c_nil = find_ctor_by_name(m, "normNil");
+  uint32_t c_cons = find_ctor_by_name(m, "normCons");
+  uint32_t c_leaf = find_ctor_by_name(m, "tokLeaf");
+  uint32_t c_atom = find_ctor_by_name(m, "tokAtom");
+  const Value *acc;
+  uint32_t i;
+  if (c_nil == UINT32_MAX || c_cons == UINT32_MAX || c_leaf == UINT32_MAX || c_atom == UINT32_MAX)
+    return internal(m, "CodeNorm constructors missing");
+  acc = val_op(m, VAL_OP, OP_CTOR, c_nil, 0, NULL, 0);
+  for (i = len; i > 0u && acc != NULL; i--) {
+    uint64_t tok = toks[i - 1u];
+    const Value *tv;
+    if (tok == 0u) {
+      tv = val_op(m, VAL_OP, OP_CTOR, c_leaf, 0, NULL, 0);
+    } else {
+      const Value *sz = build_size(m, tok - 1u);
+      tv = sz == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_atom, 1, sz, NULL, NULL);
+    }
+    acc = tv == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_cons, 2, tv, acc, NULL);
+  }
+  return acc;
+}
+
+static const Value *build_code_from_tokens(Machine *m, const uint64_t *toks, uint32_t len) {
+  uint32_t c_leaf = find_ctor_by_name(m, "codeLeaf");
+  uint32_t c_atom = find_ctor_by_name(m, "codeAtom");
+  uint32_t c_node = find_ctor_by_name(m, "codeNode");
+  const Value *acc = NULL;
+  uint32_t i;
+  if (c_leaf == UINT32_MAX || c_atom == UINT32_MAX || c_node == UINT32_MAX)
+    return internal(m, "Code constructors missing");
+  if (len == 0u)
+    return val_op(m, VAL_OP, OP_CTOR, c_leaf, 0, NULL, 0);
+  for (i = len; i > 0u; i--) {
+    uint64_t tok = toks[i - 1u];
+    const Value *leaf;
+    if (tok == 0u) {
+      leaf = val_op(m, VAL_OP, OP_CTOR, c_leaf, 0, NULL, 0);
+    } else {
+      const Value *sz = build_size(m, tok - 1u);
+      leaf = sz == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_atom, 1, sz, NULL, NULL);
+    }
+    if (leaf == NULL)
+      return NULL;
+    acc = acc == NULL ? leaf : make(m, VAL_OP, OP_CTOR, c_node, 2, leaf, acc, NULL);
+    if (acc == NULL)
+      return NULL;
+  }
+  return acc;
+}
+
+static int fm_push(Machine *m, const Value ***buf, uint32_t *len, uint32_t *cap, const Value *item) {
+  if (*len == *cap) {
+    uint32_t next = *cap == 0u ? 16u : *cap * 2u;
+    const Value **grown = arena_alloc(m->arena, (size_t)next * sizeof *grown);
+    if (grown == NULL) {
+      oom(m);
+      return 0;
+    }
+    if (*len > 0u)
+      memcpy(grown, *buf, (size_t)(*len) * sizeof *grown);
+    *buf = grown;
+    *cap = next;
+  }
+  (*buf)[(*len)++] = item;
+  return 1;
+}
+
+/* Flatten FreeMon items respecting fmAssoc, fmUnitL, fmUnitR. */
+static int fm_flatten(Machine *m, const Value *v, const Value ***buf, uint32_t *len, uint32_t *cap) {
+  const char *name;
+  uint32_t p;
+  int r;
+  if (v == NULL)
+    return -1;
+  if (val_is(v, OP_HCOMP) && v->argc == 4u && ival_is_end(v->args[1], 0))
+    return fm_flatten(m, v->args[3], buf, len, cap);
+  if (!val_is(v, OP_CTOR) || v->inst >= m->ctor_count || m->ctors[v->inst].family >= m->family_count)
+    return 0;
+  if (!enter(m))
+    return -1;
+  name = m->ctors[v->inst].name;
+  p = m->families[m->ctors[v->inst].family].param_count;
+  if (strcmp(name, "fmUnit") == 0) {
+    r = 1;
+  } else if (strcmp(name, "fmEta") == 0 && p < v->argc) {
+    r = fm_push(m, buf, len, cap, v->args[p]) ? 1 : -1;
+  } else if (strcmp(name, "fmMul") == 0 && p + 1u < v->argc) {
+    r = fm_flatten(m, v->args[p], buf, len, cap);
+    if (r == 1)
+      r = fm_flatten(m, v->args[p + 1u], buf, len, cap);
+  } else if (strcmp(name, "fmAssoc") == 0 && p + 2u < v->argc) {
+    r = fm_flatten(m, v->args[p], buf, len, cap);
+    if (r == 1)
+      r = fm_flatten(m, v->args[p + 1u], buf, len, cap);
+    if (r == 1)
+      r = fm_flatten(m, v->args[p + 2u], buf, len, cap);
+  } else if ((strcmp(name, "fmUnitL") == 0 || strcmp(name, "fmUnitR") == 0) && p < v->argc) {
+    r = fm_flatten(m, v->args[p], buf, len, cap);
+  } else {
+    r = 0;
+  }
+  m->depth--;
+  return r;
+}
+
+typedef struct {
+  const Value *code;
+  int64_t score;
+  unsigned char hash[SHA256_DIGEST];
+  uint32_t index;
+} TopKEntry;
+
+static int topk_before(const TopKEntry *x, const TopKEntry *y) {
+  int hcmp;
+  if (x->score != y->score)
+    return x->score > y->score;
+  hcmp = memcmp(x->hash, y->hash, SHA256_DIGEST);
+  if (hcmp != 0)
+    return hcmp < 0;
+  return x->index < y->index;
+}
+
+/* top_k k score items: sort by (score desc, SHA-256 hash asc) and truncate to k. */
+static const Value *reduce_top_k(Machine *m, const Value *const *a, uint32_t n) {
+  uint64_t limit = 0;
+  const Value **items = NULL;
+  uint32_t count = 0;
+  uint32_t cap = 0;
+  int st;
+  TopKEntry *entries;
+  uint32_t i;
+  uint32_t take;
+  uint32_t c_empty;
+  uint32_t c_cons;
+  uint64_t rem;
+  const Value *res;
+  if (!size_decode(m, a[0], &limit))
+    return val_op(m, VAL_STUCK, OP_TOP_K, 0, 0, a, n);
+  st = fm_flatten(m, a[2], &items, &count, &cap);
+  if (st < 0)
+    return NULL;
+  if (st == 0)
+    return val_op(m, VAL_STUCK, OP_TOP_K, 0, 0, a, n);
+  entries = count == 0u ? NULL : arena_alloc(m->arena, (size_t)count * sizeof *entries);
+  if (count > 0u && entries == NULL)
+    return oom(m);
+  for (i = 0; i < count; i++) {
+    const Value *sv = apply_value(m, a[1], items[i]);
+    uint64_t *toks = NULL;
+    uint32_t tlen = 0;
+    uint32_t tcap = 0;
+    int cf;
+    if (sv == NULL)
+      return NULL;
+    if (!real_bits(sv, &entries[i].score))
+      return val_op(m, VAL_STUCK, OP_TOP_K, 0, 0, a, n);
+    cf = code_flatten(m, items[i], &toks, &tlen, &tcap);
+    if (cf < 0)
+      return NULL;
+    if (cf == 0)
+      return val_op(m, VAL_STUCK, OP_TOP_K, 0, 0, a, n);
+    entries[i].code = items[i];
+    entries[i].index = i;
+    code_hash_tokens(toks, tlen, entries[i].hash);
+  }
+  /* Deterministic insertion sort (descending score, ascending hash). */
+  for (i = 1u; i < count; i++) {
+    TopKEntry cur = entries[i];
+    uint32_t j = i;
+    while (j > 0u && topk_before(&cur, &entries[j - 1u])) {
+      entries[j] = entries[j - 1u];
+      j--;
+    }
+    entries[j] = cur;
+  }
+  c_empty = find_ctor_by_name(m, "topKEmpty");
+  c_cons = find_ctor_by_name(m, "topKCons");
+  if (c_empty == UINT32_MAX || c_cons == UINT32_MAX)
+    return internal(m, "TopK constructors missing");
+  take = (uint64_t)count < limit ? count : (uint32_t)limit;
+  rem = limit - (uint64_t)take;
+  {
+    const Value *sz = build_size(m, rem);
+    res = sz == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_empty, 1, sz, NULL, NULL);
+  }
+  for (i = take; i > 0u && res != NULL; i--) {
+    const Value *sz = build_size(m, rem);
+    res = sz == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_cons, 3, sz, entries[i - 1u].code, res);
+    rem++;
+  }
+  return res;
+}
+
+static int addr_closed(const Machine *m, const Value *v) {
+  while (v != NULL && val_is(v, OP_CTOR) && v->inst < m->ctor_count) {
+    const char *name = m->ctors[v->inst].name;
+    if (strcmp(name, "addrRoot") == 0)
+      return 1;
+    if (strcmp(name, "addrStep") == 0 && v->argc == 2u && v->args[0]->kind == VAL_NAT) {
+      v = v->args[1];
+      continue;
+    }
+    return 0;
+  }
+  return 0;
+}
+
+static int addr_decode(const Machine *m, const Value *v, int *is_root, uint64_t *idx) {
+  const char *name;
+  if (!val_is(v, OP_CTOR) || v->inst >= m->ctor_count)
+    return 0;
+  name = m->ctors[v->inst].name;
+  if (strcmp(name, "addrRoot") == 0) {
+    *is_root = 1;
+    *idx = 0u;
+    return 1;
+  }
+  if (strcmp(name, "addrStep") == 0 && v->argc == 2u && v->args[0]->kind == VAL_NAT && addr_closed(m, v->args[1])) {
+    *is_root = 0;
+    *idx = v->args[0]->nat;
+    return 1;
+  }
+  return 0;
+}
+
+/* apply phi orig snip cand (M2, L2): checks both boundary equations on cand;
+   accepts cand iff on-phi equals snip and off-phi equals orig, else falls back
+   to the deterministic splice filler. */
+static const Value *reduce_apply(Machine *m, const Value *const *a, uint32_t n) {
+  int is_root = 0;
+  uint64_t idx = 0;
+  uint64_t *orig_toks = NULL;
+  uint32_t orig_len = 0;
+  uint32_t orig_cap = 0;
+  uint64_t *snip_toks = NULL;
+  uint32_t snip_len = 0;
+  uint32_t snip_cap = 0;
+  uint32_t pref_len;
+  uint32_t suff_start;
+  uint32_t suff_len;
+  uint32_t want_len;
+  uint64_t *out_toks;
+  int st;
+  if (!addr_decode(m, a[0], &is_root, &idx))
+    return val_op(m, VAL_STUCK, OP_APPLY, 0, 0, a, n);
+  st = code_flatten(m, a[1], &orig_toks, &orig_len, &orig_cap);
+  if (st < 0) return NULL;
+  if (st == 0 || orig_len == 0u) return val_op(m, VAL_STUCK, OP_APPLY, 0, 0, a, n);
+  st = code_flatten(m, a[2], &snip_toks, &snip_len, &snip_cap);
+  if (st < 0) return NULL;
+  if (st == 0 || snip_len == 0u) return val_op(m, VAL_STUCK, OP_APPLY, 0, 0, a, n);
+  if (!val_is(a[3], OP_NONE) && !(val_is(a[3], OP_SOME) && a[3]->argc == 1u))
+    return val_op(m, VAL_STUCK, OP_APPLY, 0, 0, a, n);
+  if (is_root) {
+    pref_len = 0u;
+    suff_start = orig_len;
+    suff_len = 0u;
+  } else {
+    uint32_t pos = idx < (uint64_t)orig_len ? (uint32_t)idx : orig_len - 1u;
+    pref_len = pos;
+    suff_start = pos + 1u;
+    suff_len = orig_len - suff_start;
+  }
+  want_len = pref_len + snip_len + suff_len;
+  if (val_is(a[3], OP_SOME)) {
+    const Value *cand_val = a[3]->args[0];
+    uint64_t *cand_toks = NULL;
+    uint32_t cand_len = 0;
+    uint32_t cand_cap = 0;
+    st = code_flatten(m, cand_val, &cand_toks, &cand_len, &cand_cap);
+    if (st < 0) return NULL;
+    if (st == 0) return val_op(m, VAL_STUCK, OP_APPLY, 0, 0, a, n);
+    if (cand_len == want_len
+        && (pref_len == 0u || memcmp(cand_toks, orig_toks, (size_t)pref_len * sizeof *orig_toks) == 0)
+        && memcmp(cand_toks + pref_len, snip_toks, (size_t)snip_len * sizeof *snip_toks) == 0
+        && (suff_len == 0u || memcmp(cand_toks + pref_len + snip_len, orig_toks + suff_start, (size_t)suff_len * sizeof *orig_toks) == 0)) {
+      return cand_val;
+    }
+  }
+  /* Deterministic splice fallback: prefix ++ snip ++ suffix. */
+  out_toks = arena_alloc(m->arena, (size_t)want_len * sizeof *out_toks);
+  if (out_toks == NULL)
+    return oom(m);
+  if (pref_len > 0u)
+    memcpy(out_toks, orig_toks, (size_t)pref_len * sizeof *out_toks);
+  memcpy(out_toks + pref_len, snip_toks, (size_t)snip_len * sizeof *out_toks);
+  if (suff_len > 0u)
+    memcpy(out_toks + pref_len + snip_len, orig_toks + suff_start, (size_t)suff_len * sizeof *out_toks);
+  return build_code_from_tokens(m, out_toks, want_len);
+}
+
+/* codeOn / codeOff phi snip target: boundary projection on or off phi (L2). */
+static const Value *reduce_code_slice(Machine *m, Op op, const Value *const *a, uint32_t n) {
+  int is_root = 0;
+  uint64_t idx = 0;
+  uint64_t *snip_toks = NULL;
+  uint32_t snip_len = 0;
+  uint32_t snip_cap = 0;
+  uint64_t *tgt_toks = NULL;
+  uint32_t tgt_len = 0;
+  uint32_t tgt_cap = 0;
+  int st;
+  if (!addr_decode(m, a[0], &is_root, &idx))
+    return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+  st = code_flatten(m, a[1], &snip_toks, &snip_len, &snip_cap);
+  if (st < 0) return NULL;
+  if (st == 0 || snip_len == 0u) return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+  st = code_flatten(m, a[2], &tgt_toks, &tgt_len, &tgt_cap);
+  if (st < 0) return NULL;
+  if (st == 0) return val_op(m, VAL_STUCK, op, 0, 0, a, n);
+  if (is_root)
+    return op == OP_CODE_ON ? build_code_norm(m, tgt_toks, tgt_len) : build_code_norm(m, NULL, 0u);
+  if (tgt_len < snip_len)
+    return op == OP_CODE_ON ? build_code_norm(m, tgt_toks, tgt_len) : build_code_norm(m, NULL, 0u);
+  {
+    uint32_t slots = tgt_len - snip_len + 1u;
+    uint32_t pos = idx < (uint64_t)slots ? (uint32_t)idx : slots - 1u;
+    if (op == OP_CODE_ON)
+      return build_code_norm(m, tgt_toks + pos, snip_len);
+    {
+      uint32_t off_len = tgt_len - snip_len;
+      uint32_t suff_len = tgt_len - (pos + snip_len);
+      uint64_t *buf = off_len == 0u ? NULL : arena_alloc(m->arena, (size_t)off_len * sizeof *buf);
+      if (off_len > 0u && buf == NULL)
+        return oom(m);
+      if (pos > 0u)
+        memcpy(buf, tgt_toks, (size_t)pos * sizeof *buf);
+      if (suff_len > 0u)
+        memcpy(buf + pos, tgt_toks + pos + snip_len, (size_t)suff_len * sizeof *buf);
+      return build_code_norm(m, buf, off_len);
+    }
+  }
+}
+
+typedef struct {
+  uint64_t *tokens;
+  uint32_t count;
+  int used;
+} RewriteEntry;
+
+/* Replace each selected occurrence once, preserving the rest of the codebase
+   and its order. Canonical tokens identify Code modulo codeAssoc. */
+static const Value *reduce_rewrite_entries(Machine *m, const Value *const *a, uint32_t n) {
+  const Value **selected = NULL;
+  const Value **items = NULL;
+  uint32_t sel_len = 0, sel_cap = 0, count = 0, cap = 0;
+  uint32_t i;
+  const Value *sel = a[4];
+  RewriteEntry *entries;
+  const Value *result;
+  const Value *code_type;
+  uint32_t c_unit, c_eta, c_mul, c_leaf;
+  int st;
+  while (val_is(sel, OP_CTOR) && sel->inst < m->ctor_count
+      && strcmp(m->ctors[sel->inst].name, "topKCons") == 0 && sel->argc == 3u) {
+    if (!fm_push(m, &selected, &sel_len, &sel_cap, sel->args[1])) return NULL;
+    sel = sel->args[2];
+  }
+  if (!val_is(sel, OP_CTOR) || sel->inst >= m->ctor_count
+      || strcmp(m->ctors[sel->inst].name, "topKEmpty") != 0)
+    return val_op(m, VAL_STUCK, OP_REWRITE_ENTRIES, 0, 0, a, n);
+  if (sel_len == 0u) return a[5];
+  st = fm_flatten(m, a[5], &items, &count, &cap);
+  if (st < 0) return NULL;
+  if (st == 0) return val_op(m, VAL_STUCK, OP_REWRITE_ENTRIES, 0, 0, a, n);
+  entries = arena_alloc(m->arena, (size_t)sel_len * sizeof *entries);
+  if (entries == NULL) return oom(m);
+  memset(entries, 0, (size_t)sel_len * sizeof *entries);
+  for (i = 0; i < sel_len; i++) {
+    uint32_t tok_cap = 0;
+    st = code_flatten(m, selected[i], &entries[i].tokens, &entries[i].count, &tok_cap);
+    if (st < 0) return NULL;
+    if (st == 0) return val_op(m, VAL_STUCK, OP_REWRITE_ENTRIES, 0, 0, a, n);
+  }
+  for (i = 0; i < count; i++) {
+    uint64_t *tokens = NULL;
+    uint32_t tok_len = 0, tok_cap = 0, j;
+    st = code_flatten(m, items[i], &tokens, &tok_len, &tok_cap);
+    if (st < 0) return NULL;
+    if (st == 0) return val_op(m, VAL_STUCK, OP_REWRITE_ENTRIES, 0, 0, a, n);
+    for (j = 0; j < sel_len; j++) {
+      if (!entries[j].used && entries[j].count == tok_len
+          && (tok_len == 0u || memcmp(tokens, entries[j].tokens, (size_t)tok_len * sizeof *tokens) == 0)) {
+        const Value *args[4];
+        args[0] = a[1];
+        args[1] = items[i];
+        args[2] = apply_value(m, a[2], items[i]);
+        args[3] = args[2] == NULL ? NULL : apply_value(m, a[3], items[i]);
+        if (args[3] == NULL) return NULL;
+        items[i] = reduce_apply(m, args, 4);
+        if (items[i] == NULL) return NULL;
+        entries[j].used = 1;
+        break;
+      }
+    }
+  }
+  c_unit = find_ctor_by_name(m, "fmUnit");
+  c_eta = find_ctor_by_name(m, "fmEta");
+  c_mul = find_ctor_by_name(m, "fmMul");
+  c_leaf = find_ctor_by_name(m, "codeLeaf");
+  if (c_unit == UINT32_MAX || c_eta == UINT32_MAX || c_mul == UINT32_MAX || c_leaf == UINT32_MAX)
+    return internal(m, "rewrite constructors missing");
+  code_type = val_op(m, VAL_OP, OP_FAMILY, m->ctors[c_leaf].family, 0, NULL, 0);
+  result = code_type == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_unit, 1, code_type, NULL, NULL);
+  for (i = count; i > 0u && result != NULL; i--) {
+    const Value *item = make(m, VAL_OP, OP_CTOR, c_eta, 2, code_type, items[i - 1u], NULL);
+    result = item == NULL ? NULL : make(m, VAL_OP, OP_CTOR, c_mul, 3, code_type, item, result);
+  }
+  return result;
 }
 
 static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
@@ -1517,8 +2236,6 @@ static uint32_t varied_arity(const Machine *m, Op op, uint32_t inst) {
 static int arity_ok(const Machine *m, Op op, uint32_t inst, uint32_t n) {
   if ((size_t)op >= sizeof OP_ARITY)
     return 0;
-  if (op == OP_KMAP_OF)
-    return n % 2u == 0u;
   if (op == OP_SYSTEM)
     return n % 2u == 0u;
   if (op == OP_FIN_CASE)
@@ -1909,10 +2626,11 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_FIN:
   case OP_FLAG:
   case OP_UNIT:
-  case OP_KMAP:
   case OP_NONZERO:
   case OP_ADD_FITS:
   case OP_MUL_FITS:
+  case OP_REAL:
+  case OP_VEC:
     return base;
   case OP_PROD:
     if (neutral)
@@ -1990,9 +2708,6 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_NAT_MOD:
   case OP_FM_LEN:
   case OP_PROJ:
-  case OP_KMAP_OF:
-  case OP_KMAP_GET:
-  case OP_KMAP_SET:
   case OP_TRANSP:
   case OP_SYSTEM:
   case OP_HCOMP:
@@ -2007,6 +2722,26 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_ADD_FITS_OF:
   case OP_MUL_FITS_OF:
   case OP_NAT_MUL:
+  case OP_REAL_VAL:
+  case OP_REAL_ZERO:
+  case OP_REAL_OF:
+  case OP_REAL_FROM_SIZE:
+  case OP_REAL_NEG:
+  case OP_REAL_LE:
+  case OP_REAL_SQUASH:
+  case OP_VEC_VAL:
+  case OP_VEC_ZERO:
+  case OP_VEC_FILL:
+  case OP_VEC_AXIS:
+  case OP_VEC_AT:
+  case OP_VEC_SQUASH:
+  case OP_SIM:
+  case OP_EMBED_NORM:
+  case OP_TOP_K:
+  case OP_APPLY:
+  case OP_CODE_ON:
+  case OP_CODE_OFF:
+  case OP_REWRITE_ENTRIES:
     return internal(m, "a transport along a line that is not a type");
   }
   return transp_stuck(m, line, phi, base);
@@ -2224,6 +2959,17 @@ static int same_head_at(Machine *m, const Value *b, const Value *v) {
     return 0;
   if (v->kind == VAL_NAT)
     return x->kind == VAL_NAT && x->nat == v->nat;
+  if (val_is(v, OP_REAL_VAL))
+    return val_is(x, OP_REAL_VAL) && x->argc == 1u && v->argc == 1u && x->args[0]->kind == VAL_NAT && v->args[0]->kind == VAL_NAT && x->args[0]->nat == v->args[0]->nat;
+  if (val_is(v, OP_VEC_VAL)) {
+    uint32_t i;
+    if (!val_is(x, OP_VEC_VAL) || x->argc != VEC_WORDS || v->argc != VEC_WORDS)
+      return 0;
+    for (i = 0; i < VEC_WORDS; i++)
+      if (x->args[i]->kind != VAL_NAT || v->args[i]->kind != VAL_NAT || x->args[i]->nat != v->args[i]->nat)
+        return 0;
+    return 1;
+  }
   return x->kind == VAL_OP && x->op == v->op && x->inst == v->inst && x->argc == v->argc;
 }
 
@@ -2242,7 +2988,7 @@ static const Value *hcomp_data(Machine *m, const Value *ty, const Value *phi, co
   for (k = 0; k + 1u < sys->argc; k += 2u)
     if (!ival_is_end(face_norm(m, sys->args[k]), 0) && !same_head_at(m, sys->args[k + 1u], base))
       return hcomp_stuck(m, ty, phi, sys, base);
-  if (base->kind != VAL_OP || base->argc == 0u) /* R27: a literal is the base */
+  if (base->kind != VAL_OP || base->argc == 0u || base->op == OP_REAL_VAL || base->op == OP_VEC_VAL) /* R27: a literal is the base */
     return base;
   args = arena_alloc(m->arena, ((size_t)base->argc + 1u) * sizeof *args);
   if (args == NULL)
@@ -2887,21 +3633,19 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
   case OP_NIL:
   case OP_CONS:
   case OP_PACK:
-  case OP_KMAP:
-  case OP_KMAP_OF:
   case OP_NONZERO:
   case OP_ADD_FITS:
   case OP_MUL_FITS:
   case OP_FITS:
+  case OP_REAL:
+  case OP_REAL_VAL:
+  case OP_VEC:
+  case OP_VEC_VAL:
     return val_op(m, VAL_OP, op, inst, field, a, n);
   case OP_CTOR:
     return reduce_ctor(m, inst, field, a, n);
   case OP_SYSTEM:
     return system_value(m, a, n);
-  case OP_KMAP_GET:
-    return reduce_kmap_get(m, a, n);
-  case OP_KMAP_SET:
-    return reduce_kmap_set(m, a, n);
   case OP_FIRST:
     return reduce_part(m, op, a, n, OP_PAIR, 0);
   case OP_SECOND:
@@ -2972,6 +3716,40 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return reduce_glue_elem(m, a, n);
   case OP_UNGLUE:
     return reduce_unglue(m, a, n);
+  case OP_REAL_ZERO:
+    return val_real(m, 0);
+  case OP_REAL_OF:
+    return reduce_real_of(m, a, n);
+  case OP_REAL_FROM_SIZE:
+    return reduce_real_from_size(m, a, n);
+  case OP_REAL_NEG:
+    return reduce_real_neg(m, a, n);
+  case OP_REAL_LE:
+    return reduce_real_le(m, a, n);
+  case OP_REAL_SQUASH:
+  case OP_VEC_SQUASH:
+    return reduce_squash(m, op, a, n);
+  case OP_VEC_ZERO:
+    return reduce_vec_zero(m);
+  case OP_VEC_FILL:
+    return reduce_vec_fill(m, a, n);
+  case OP_VEC_AXIS:
+    return reduce_vec_axis(m, a, n);
+  case OP_VEC_AT:
+    return reduce_vec_at(m, a, n);
+  case OP_SIM:
+    return reduce_sim(m, a, n);
+  case OP_EMBED_NORM:
+    return reduce_embed_norm(m, a, n);
+  case OP_TOP_K:
+    return reduce_top_k(m, a, n);
+  case OP_APPLY:
+    return reduce_apply(m, a, n);
+  case OP_CODE_ON:
+  case OP_CODE_OFF:
+    return reduce_code_slice(m, op, a, n);
+  case OP_REWRITE_ENTRIES:
+    return reduce_rewrite_entries(m, a, n);
   }
   return internal(m, "an unknown operation");
 }
@@ -3443,7 +4221,7 @@ static int is_glue(const Value *v) {
 }
 
 static int is_chain(const Value *v) {
-  return v != NULL && (v->kind == VAL_OP || v->kind == VAL_STUCK) && v->argc > 0 && v->op != OP_SYSTEM && v->op != OP_FIN_CASE && !is_glue(v);
+  return v != NULL && (v->kind == VAL_OP || v->kind == VAL_STUCK) && v->argc > 0 && v->op != OP_SYSTEM && v->op != OP_FIN_CASE && v->op != OP_REAL_VAL && v->op != OP_VEC_VAL && !is_glue(v);
 }
 
 static int print_name_taken(const Printer *p, const char *name) {
@@ -3639,6 +4417,62 @@ static void print_other(Printer *p, const Value *v, int atom) {
     print_glue(p, v, atom);
     return;
   }
+  if (val_is(v, OP_REAL_VAL)) {
+    int64_t r = 0;
+    if (!real_bits(v, &r)) {
+      put(p, "?");
+      p->full = 1;
+      return;
+    }
+    if (r == 0) {
+      put(p, "realZero");
+      return;
+    }
+    if (atom) put(p, "(");
+    if (r == INT64_MIN)
+      snprintf(num, sizeof num, "realBits %llu", (unsigned long long)(uint64_t)r);
+    else if (r > 0)
+      snprintf(num, sizeof num, "realOf %llu", (unsigned long long)r);
+    else
+      snprintf(num, sizeof num, "realNeg (realOf %llu)", (unsigned long long)(0u - (uint64_t)r));
+    put(p, num);
+    if (atom) put(p, ")");
+    return;
+  }
+  if (val_is(v, OP_VEC_VAL)) {
+    int16_t comps[VEC_DIMS];
+    uint32_t i;
+    int uniform = 1;
+    if (!vec_unpack(v, comps)) {
+      put(p, "?");
+      p->full = 1;
+      return;
+    }
+    for (i = 1u; i < VEC_DIMS; i++)
+      if (comps[i] != comps[0]) uniform = 0;
+    if (uniform && comps[0] == 0) {
+      put(p, "vecZero");
+      return;
+    }
+    if (uniform) {
+      if (atom) put(p, "(");
+      if (comps[0] > 0)
+        snprintf(num, sizeof num, "vecFill (realOf %d)", (int)comps[0]);
+      else
+        snprintf(num, sizeof num, "vecFill (realNeg (realOf %d))", -(int)comps[0]);
+      put(p, num);
+      if (atom) put(p, ")");
+      return;
+    }
+    if (atom) put(p, "(");
+    put(p, "vecBits v");
+    for (i = 0; i < VEC_WORDS; i++) {
+      snprintf(num, sizeof num, "%016llx", (unsigned long long)v->args[i]->nat);
+      put(p, num);
+    }
+    if (atom) put(p, ")");
+    return;
+  }
   switch (v->kind) {
   case VAL_NAT:
     snprintf(num, sizeof num, "%llu", (unsigned long long)v->nat);
@@ -3699,24 +4533,6 @@ static void print_other(Printer *p, const Value *v, int atom) {
     put(p, ")");
 }
 
-/* A map prints as mapOf [(K, V), (K, V)] (slice K4a0). */
-static void print_kmap(Printer *p, const Value *v, int atom) {
-  uint32_t i;
-  if (atom)
-    put(p, "(");
-  put(p, "mapOf [");
-  for (i = 0; i + 1u < v->argc && !p->full; i += 2u) {
-    put(p, i == 0u ? "(" : ", (");
-    print_value(p, v->args[i], 0);
-    put(p, ", ");
-    print_value(p, v->args[i + 1u], 0);
-    put(p, ")");
-  }
-  put(p, "]");
-  if (atom)
-    put(p, ")");
-}
-
 /* An operation prints as its name and its arguments. The last argument is
    printed in the loop, so a long list does not nest. */
 static void print_value(Printer *p, const Value *v, int atom) {
@@ -3728,7 +4544,7 @@ static void print_value(Printer *p, const Value *v, int atom) {
     return;
   }
   p->depth++;
-  while (is_chain(v) && !val_is(v, OP_KMAP_OF) && !p->full) {
+  while (is_chain(v) && !p->full) {
     uint32_t count = v->argc - 1u;
     if (atom) {
       put(p, "(");
@@ -3747,8 +4563,7 @@ static void print_value(Printer *p, const Value *v, int atom) {
         }
       }
     }
-    /* The value type of mapGet and mapSet is inferred by the surface form. */
-    for (i = v->op == OP_KMAP_GET || v->op == OP_KMAP_SET ? 1u : 0u; i < count; i++) {
+    for (i = 0u; i < count; i++) {
       put(p, " ");
       print_value(p, v->args[i], 1);
     }
@@ -3756,10 +4571,7 @@ static void print_value(Printer *p, const Value *v, int atom) {
     v = v->args[v->argc - 1u];
     atom = 1;
   }
-  if (val_is(v, OP_KMAP_OF))
-    print_kmap(p, v, atom);
-  else
-    print_other(p, v, atom);
+  print_other(p, v, atom);
   for (i = 0; i < open; i++)
     put(p, ")");
   p->depth--;

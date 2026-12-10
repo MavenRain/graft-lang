@@ -1,0 +1,5 @@
+-- The check accepts this program, but lowering refuses Real/Vec/sim at run time until S7.
+def score : (n : Nat) -> Nat :=
+  fun (n : Nat) =>
+    either (fun (_ : Unit) => 1) (fun (_ : Unit) => 0)
+      (realLe realZero (sim (vecFill (realOf n)) (vecFill (realOf 1))))

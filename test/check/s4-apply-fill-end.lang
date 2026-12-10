@@ -1,0 +1,4 @@
+-- Wrong endpoint for applyFill (hcomp filler): i1 endpoint is rightGrouped, not codeLeaf.
+def leftG : Code := codeNode (codeNode codeLeaf codeLeaf) codeLeaf
+def rightG : Code := codeNode codeLeaf (codeNode codeLeaf codeLeaf)
+def badFillEnd : Path Code (applyFill leftG rightG (fun (i : I) => codeAssoc codeLeaf codeLeaf codeLeaf i) @ i1) codeLeaf := refl

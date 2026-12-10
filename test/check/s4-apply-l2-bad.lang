@@ -1,0 +1,5 @@
+-- Bad apply candidate fails L2 boundary check and falls back to splice, so claiming the bad snippet fails PATH_END.
+def orig : Code := codeNode (codeAtom sz0) (codeNode (codeAtom (szS sz0)) (codeAtom (szS (szS sz0))))
+def snip : Code := codeAtom (szS (szS (szS sz0)))
+def badCand : Code := codeNode (codeAtom sz0) (codeNode (codeAtom (szS (szS (szS (szS sz0))))) (codeAtom (szS (szS sz0))))
+def badOnClaim : Path CodeNorm (codeOn (addrAt (szS sz0)) snip (apply (addrAt (szS sz0)) orig snip (some badCand))) (codeNorm (codeAtom (szS (szS (szS (szS sz0)))))) := refl

@@ -156,7 +156,6 @@ echo "ir: $irs lowered"
 # The IR refusals (S3): `langc --kit check` must accept each file, and
 # `langc --kit ir` must exit 1 and print `langc: ` and the given text first.
 # closure.lang gives a function value at run time (REFUSE_RUNTIME_CLOSURE).
-# kmap.lang uses a KMap operation at run time (a refuse() arm of lower.c).
 # tree.lang folds a tree that exists only at run time (REFUSE_RUNTIME_TREE).
 # spine.lang walks lists that exist only at run time, so its heap use has no
 # static bound (S3).
@@ -174,7 +173,7 @@ ir_refused() {
   irrefusals=$((irrefusals + 1))
 }
 ir_refused closure.lang "REFUSE_RUNTIME_CLOSURE: bad: "
-ir_refused kmap.lang "REFUSE_LOWER: got: the Wasm host does not lower an elim, KMap"
+ir_refused base-sim.lang "REFUSE_LOWER: score: the Wasm host does not lower a Real, Vec or base-signature operation"
 ir_refused tree.lang "REFUSE_RUNTIME_TREE: tips: "
 ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
@@ -224,26 +223,16 @@ if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/block.wasm" 2>>"$tmp/err"; then
   echo "FAIL build block: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
   fail=$((fail + 1))
 fi
-# The module of examples/state-no-history.lang: build lowers a
-# state family as a plain family. The same build check; the notrap row
-# below uses it. Its differential row is in the Wasm block below.
-status=0
-build/langc $(kit examples/kit.txt state-no-history.lang) build examples/state-no-history.lang -o "$tmp/state-no-history.wasm" 2>"$tmp/err" || status=$?
-if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/state-no-history.wasm" 2>>"$tmp/err"; then
-  echo "FAIL build state-no-history: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
-  fail=$((fail + 1))
-fi
 for mod in natops functions; do
   wasm-objdump -x "$tmp/$mod.wasm" 2>/dev/null | rg -q -x -F ' - memory[0] pages: initial=1 max=1' ||
     { echo "FAIL $mod.wasm: memory 0 is not initial=1 max=1"; fail=$((fail + 1)); }
 done
 # build/notraptool (test/notraptool.c, S3) must accept the
-# modules of natops.lang, block.lang, functions.lang and
-# state-no-history.lang: exit 0 and no output. It fails a module with unreachable, memory.grow, an opcode that
+# modules of natops.lang, block.lang and functions.lang: exit 0 and no output. It fails a module with unreachable, memory.grow, an opcode that
 # is not in src/wasmop.h, an i64.div_u or i64.rem_u with no divisor guard,
 # or a memory with no maximum or a maximum that is not the minimum.
 notrapmods=0
-for mod in natops block functions state-no-history; do
+for mod in natops block functions; do
   notrapmods=$((notrapmods + 1))
   status=0
   got=$(build/notraptool "$tmp/$mod.wasm" 2>&1) || status=$?
@@ -679,6 +668,38 @@ if [ "$r_rev" -ne 0 ] || [ "$rev_out" != "review regressions ok" ] ||
   [ "$r_bsyn" -ne 1 ] || ! printf '%s\n' "$bsyn_out" | rg -q '"name":"","constraint":"' ||
   [ "$r_che" -ne 2 ]; then
   echo "FAIL store review regressions: rev=$r_rev($(cat "$tmp/rev.err")) ed=$r_ed rn=$r_rn bsyn=$r_bsyn che=$r_che"
+  fail=$((fail + 1))
+fi
+
+# S4 row 16: export -> add round-trip of S4 base-signature programs (guest and kit)
+# and verification that checks.checker_hash matches the rebuilt checker_hash.
+storechecks=$((storechecks + 1))
+mkdir -p "$tmp/s4-exp" "$tmp/s4-kexp"
+r_s4a=0; build/langc add "$tmp/s4.db" examples/base-signature.lang >"$tmp/s4a.out" 2>"$tmp/s4a.err" || r_s4a=$?
+r_s4e=0; build/langc export "$tmp/s4.db" "$tmp/s4-exp" >"$tmp/s4e.out" 2>"$tmp/s4e.err" || r_s4e=$?
+r_s4b=0; build/langc add "$tmp/s4-rt.db" "$tmp/s4-exp/base-signature.lang" >"$tmp/s4b.out" 2>"$tmp/s4b.err" || r_s4b=$?
+r_s4ka=0; build/langc --kit add "$tmp/s4k.db" examples/sim-bounds.lang >"$tmp/s4ka.out" 2>"$tmp/s4ka.err" || r_s4ka=$?
+r_s4ke=0; build/langc --kit export "$tmp/s4k.db" "$tmp/s4-kexp" >"$tmp/s4ke.out" 2>"$tmp/s4ke.err" || r_s4ke=$?
+r_s4kb=0; build/langc --kit add "$tmp/s4k-rt.db" "$tmp/s4-kexp/sim-bounds.lang" >"$tmp/s4kb.out" 2>"$tmp/s4kb.err" || r_s4kb=$?
+build/storetool dump "$tmp/s4.db" >"$tmp/s4.dump"
+build/storetool dump "$tmp/s4-rt.db" >"$tmp/s4-rt.dump"
+build/storetool dump "$tmp/s4k.db" >"$tmp/s4k.dump"
+build/storetool dump "$tmp/s4k-rt.db" >"$tmp/s4k-rt.dump"
+rg '^name ' "$tmp/s4.dump" >"$tmp/s4.names"
+rg '^name ' "$tmp/s4-rt.dump" >"$tmp/s4-rt.names"
+rg '^name ' "$tmp/s4k.dump" >"$tmp/s4k.names"
+rg '^name ' "$tmp/s4k-rt.dump" >"$tmp/s4k-rt.names"
+s4_c_match=$(rg -c "^check [0-9a-f]{64} $chash typed ok$" "$tmp/s4.dump" || echo 0)
+s4_c_total=$(rg -c '^check ' "$tmp/s4.dump" || echo 0)
+s4k_c_match=$(rg -c "^check [0-9a-f]{64} $chash typed ok$" "$tmp/s4k.dump" || echo 0)
+s4k_c_total=$(rg -c '^check ' "$tmp/s4k.dump" || echo 0)
+if [ "$r_s4a" -ne 0 ] || [ "$r_s4e" -ne 0 ] || [ "$r_s4b" -ne 0 ] ||
+  [ "$r_s4ka" -ne 0 ] || [ "$r_s4ke" -ne 0 ] || [ "$r_s4kb" -ne 0 ] ||
+  ! cmp -s "$tmp/s4.names" "$tmp/s4-rt.names" ||
+  ! cmp -s "$tmp/s4k.names" "$tmp/s4k-rt.names" ||
+  [ "$s4_c_total" -eq 0 ] || [ "$s4_c_match" -ne "$s4_c_total" ] ||
+  [ "$s4k_c_total" -eq 0 ] || [ "$s4k_c_match" -ne "$s4k_c_total" ]; then
+  echo "FAIL store S4 roundtrip: g=($r_s4a,$r_s4e,$r_s4b) k=($r_s4ka,$r_s4ke,$r_s4kb) c=$s4_c_match/$s4_c_total kc=$s4k_c_match/$s4k_c_total"
   fail=$((fail + 1))
 fi
 

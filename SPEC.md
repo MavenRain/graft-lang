@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S3 (milestone M0 complete; M1 slice S3 complete).
+Status: draft at slice S4 (milestone M0 complete; M1 slices S3 and S4 complete).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -79,10 +79,10 @@ and cocell reading (`docs/PLAN.md` section 4, `Q-S2-4 (a)`).
 
 | ID | Status on tcc-wasm | Effect on this language | Open item |
 |---|---|---|---|
-| F15 | PARTIAL: only `domain/domain.lang` declares an indexed family; a constructor takes indices first; the index erases on Wasm | `Hits (bound)` in S2 and static-bound `top_k` (`Q-S1-5`) rely on indices. Final host representation of indexed base types is not ruled until S4 | O18 |
-| F6 | DONE with HOST-LIMIT: a fold over a run-time value with two or more recursive fields refuses with `REFUSE_RUNTIME_TREE` (`test/ir/tree.lang`); unbounded run-time heap refuses with `REFUSE_LOWER` | `Code` ASTs are branching cells (`codeAssoc`, `codeSquash`). Run-time representation and traversal of `Code` are not ruled until S4 | O18 |
+| F15 | PARTIAL: only `domain/domain.lang` declares an indexed family; a constructor takes indices first; the index erases on Wasm | `Hits (bound : Nat)` and `TopK : Size -> Type 0` carry static retrieval bounds in the type (`Q-S1-5 (a)`, `Q-S4-1 (a)`) | O18 (ruled) |
+| F6 | DONE with HOST-LIMIT: a fold over a run-time value with two or more recursive fields refuses with `REFUSE_RUNTIME_TREE` (`test/ir/tree.lang`); unbounded run-time heap refuses with `REFUSE_LOWER` | `Code` ASTs are branching cells (`codeLeaf`, `codeAtom`, `codeNode`, `codeAssoc`, `codeSquash`); S4 folds `Code` via `codeNorm` into `CodeNorm` with `codeAssoc` = `refl` (`Q-S4-2 (a)`) | O18, O21 (ruled) |
 | F9 | DONE with HOST-LIMIT: a function value at run time refuses with `REFUSE_RUNTIME_CLOSURE` | Compiled target entries stay first order; lambdas appear directly as eliminator arguments | none |
-| F12, F13 | DONE: `Path` replaces `Eq` (`Q-S2-3 (a)`); `refl`, `sym`, `cong`, `funExt`, `hcomp`, `transp` and `Glue` are builtins; `symm`, `trans`, `transport` and `ua` are domain defs | Cubical TT kernel is live in S2; `apply` and `compPath` come in S4 | O14 (ruled) |
+| F12, F13 | DONE: `Path` replaces `Eq` (`Q-S2-3 (a)`); `refl`, `sym`, `cong`, `funExt`, `hcomp`, `transp` and `Glue` are builtins; `symm`, `trans`, `transport`, `ua`, `applyFill` and `compPath` are domain defs | Cubical TT kernel and S4 cubical base operations (`apply`, `applyFill`, `compPath`, `compPathAssoc`) are live | O14 (ruled) |
 | R2 (CM) | DONE: cell monad check (`REFUSE_CELL`) and guarded `cofamily` cocells enforced (`Q-S2-4 (a)`) | Guest programs use cell monads (`FreeMon`, `Bag`, `Code`); kit `List` is refused in guest mode (`REFUSE_CELL`) | O15 (ruled) |
 
 S2 removes all ten kit trap paths T-1 to T-10 (`docs/PLAN.md` section 2;
@@ -125,33 +125,34 @@ base signature.
 | `F` | Face formula (cofibration `phi` describing an edit region; section 2, Fast apply) | Ruled `Q-S1-2 (a)`: finite set of canonical AST addresses (`Addr` and `AddrRegion = Bag Addr` in `domain/domain.lang`). In S2, cubical faces are `I` terms built with `~`, `/\`, `\/` (no separate `F` surface name) |
 | `Partial phi A` | Partial element defined on faces where `phi = 1` (section 2, Fast apply) | In S2, partial elements are systems `[k -> t]` inside `hcomp` and `Glue` (no separate `Partial` surface name; O14 ruled) |
 | `Path A x y` | Path type `(i : I) -> A` with endpoint equations (section 2, Methodology) | Ported in S2 (`Path` and `PathP` replace `Eq`, `Q-S2-3 (a)`; `refl`, `sym`, `cong`, `funExt` builtins; `symm`, `trans`, `transport` domain defs) |
-| `Code` | Code fragments; quotient cell monad with refactoring paths (section 2, Semantic domain; M1) | Ruled `Q-S1-1 (a)` and `Q-S1-4 (a)`: `graft-lang` definitions only in v1; S2 cubical cell `family Code` in `domain/domain.lang` carries `codeLeaf`, `codeNode`, refactoring equivalence path `codeAssoc` and set squash `codeSquash` (full base signature in S4, O18) |
-| `Codebase` | Modular collection of definitions with cubical structure (section 2, Semantic domain; section 3) | Ruled M4, `Q-S1-6 (a)` and `Q-S3-2 (a)`: SQLite database `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`; shared schema in `src/db/schema.h` used by `src/db/db.c` and `probe/sqlite-probe.c`). Host language type comes in S4 (O18; O6 and O17 ruled) |
-| `Meaning` | Semantic denotation type for code (section 2, Semantic domain) | Ruled `Q-S1-1 (a)`: typed core denotation of `graft-lang`. Host form in S2/S4 (O1, O18) |
-| `Vec` | Embedding vector space with inner product (section 2, Semantic domain) | Ruled M3: 768 signed 16-bit fixed-point components (1536 bytes in `vectors.vec`, L2-normalized on host). Probe-forced: kit has u64 `Nat` only and no floating point (`probe/CAPABILITY.md` section 4; O3, O18) |
-| `Real` | Codomain of `sim` (written as the reals in section 2, Semantic domain) | Ruled M3: exact signed 64-bit integer dot product (magnitude at most `768 * 2^30 < 2^40`). Final base name settled in `Q-S4-1` (O3, O18) |
-| `Name` | Namespace and name metadata mapped to definition hashes (section 3, Codebase database) | S3 `names` table (`namespace`, `name`, `hash`) in `src/db/schema.h`. Inclusion as a base language type settled in `Q-S4-1` (O18) |
+| `Code` | Code fragments; quotient cell monad with refactoring paths (section 2, Semantic domain; M1) | Ruled `Q-S1-1 (a)`, `Q-S1-4 (a)` and `Q-S4-2 (a)`: `family Code` in `domain/domain.lang` carries `codeLeaf`, `codeAtom (atomId : Size)`, `codeNode`, refactoring equivalence path `codeAssoc` and set squash `codeSquash`; `codeNorm : Code -> CodeNorm` normalizes up to `codeAssoc` with `codeAssoc` case `refl` |
+| `Codebase` | Modular collection of definitions with cubical structure (section 2, Semantic domain; section 3) | Ruled M4, `Q-S1-6 (a)`, `Q-S3-2 (a)` and `Q-S4-1 (a)`: SQLite database `graft.db` (`src/db/schema.h`) on disk and `family Codebase := makeCodebase (cbEntries : FreeMon Code)` (`cbEmpty`, `cbAdd`, `range`) in `domain/domain.lang` |
+| `Meaning` | Semantic denotation type for code (section 2, Semantic domain) | Ruled `Q-S1-1 (a)` and `Q-S4-2 (a)`: `family Meaning := makeMeaning (meaningBody : CodeNorm) | meaningSquash ...` in `domain/domain.lang` with set proof `meaningIsSet` and projection `meaningNorm` |
+| `Vec` | Embedding vector space with inner product (section 2, Semantic domain) | Ruled M3, `Q-S4-1 (a)` and `Q-S4-2 (a)`: guest builtin `Vec` (`OP_VEC`), 768 signed 16-bit fixed-point components (packed as 192 `u64` words; 1536 bytes in `vectors.vec`), with `vecZero`, `vecFill`, `vecAxis`, `vecAt`, `vecSquash` and `vecIsSet` |
+| `Real` | Codomain of `sim` (written as the reals in section 2, Semantic domain) | Ruled M3, `Q-S4-1 (a)` and `Q-S4-2 (a)`: guest builtin `Real` (`OP_REAL`), exact signed 64-bit integer score (magnitude at most `768 * 2^30 < 2^40`, no float), with `realZero`, `realFromSize`, `realNeg`, `realLe`, `realSquash`, `realIsSet` and kit `realOf` |
+
+`Name` is dropped from the guest base types under ruling `Q-S4-1 (a)` because no section 6 operation takes it (names remain SQLite `names` metadata in `src/db/schema.h`).
 
 ## 6. Core operations
 
 The table below lists only the operations of `design/DESIGN.md` section 2
 (plus cubical composition primitives required by `apply` and laws L1 to
-L5). S1 keeps the five baseline definitions (`entryWeight`, `isTerm`,
-`codeWeight`, `termWeight`, `addrDepth`) in `domain/domain.lang` under
-ruling `Q-S1-11 (b)`; S4 implements the base signature operations without
-models and S5 connects the host models.
+L5). S4 implements the deterministic model-free base signature in guest mode
+(`domain/domain.lang`, `src/front/check.c`, `src/front/eval.c`, `src/db/export.c`)
+and prunes the unused pontoon checks kept under `Q-S2-6 (a)`; S5 connects the
+host models.
 
 | Operation | Type | Meaning (design section) |
 |---|---|---|
-| `mu` | `Code -> Meaning` | Core evaluator / semantic denotation; type-class morphism for all algebraic structure (section 2, Semantic domain; ruled `Q-S1-1 (a)`) |
-| `embed` | `Code -> Vec` | Stored embedding lookup under `(def_hash, model_hash)` from the canonical `langc fmt` normal form; no model call at run time (section 2, Semantic domain; section 3; ruled M1) |
-| `sim` | `Vec -> Vec -> Real` | Exact 64-bit integer dot product over 768 int16 components; no float on any target (section 2, Semantic domain; ruled M3) |
-| `range` | `Codebase -> List Code` | Collection of definitions stored in a codebase; used inside `retrieve` (section 2, Retrieval; exact signature in `Q-S4-1`, O18) |
-| `top_k` | `(k : Nat) -> (Code -> Real) -> List Code -> Hits k` (draft) | Bounded top-`k` selection with static `k` in the type (`Q-S1-5 (a)`) and hash-order tie break (M3); S1 stand-in `family Hits (bound : Nat)` (section 2, Retrieval; O5, O18) |
-| `retrieve` | `(q : Code) -> (cb : Codebase) -> List Code` (bounded by static `k`) | `top_k (fun c => sim (embed q) (embed c)) (range cb)` (section 2, Retrieval; `Q-S1-5 (a)`) |
-| `apply` | `(c : Code) -> (s : Partial phi Code) -> Code` | Cubical open-box filling `hcomp (fun i => s) c`; host model output is a candidate checked against both boundary equations, with deterministic splice fallback (section 2, Fast apply; section 3; ruled M2) |
-| `rewrite` | `(q : Code) -> (cb : Codebase) -> Codebase` | Retrieves candidate sites, accepts caller frontier proposal `Code -> Partial phi Code` (M5), fills via `apply`, and commits one atomic database transaction (section 2, Retrieval; ruled M4) |
-| `hcomp`, `hfill`, `compPath`, `transp`, `Glue` | Cubical TT primitives | Open-box filling, filler path, path composition, transport and univalence glueing for refactoring paths (section 2, Methodology, Fast apply, Univalence; ported in S2) |
+| `mu` | `Code -> Meaning` | Core denotation fold (`makeMeaning (codeNorm c)`); `codeAssoc` case is `refl` (section 2, Semantic domain; ruled `Q-S1-1 (a)`, `Q-S4-2 (a)`) |
+| `embed` | `Code -> Vec` | `embedNorm (codeNorm c)`: deterministic SHA-256 M1 stub over assoc-normal-form tokens in S4 (768 x `int16`, `codeAssoc` case `refl`); S5 binds stored CodeRankEmbed vectors under `(def_hash, model_hash)` (section 2, Semantic domain; section 3; ruled M1, `Q-S4-2 (a)`) |
+| `sim` | `Vec -> Vec -> Real` | Exact 64-bit integer dot product over 768 `int16` components (`\|sim\| <= 768 * 2^30 < 2^40`, no float on any target; section 2, Semantic domain; ruled M3, `Q-S4-1 (a)`) |
+| `range` | `Codebase -> FreeMon Code` | Cell-monad collection of definitions in a codebase (`cbEntries`); guest mode refuses kit `List` with `REFUSE_CELL` (section 2, Retrieval; ruled `Q-S4-1 (a)`) |
+| `top_k` | `(k : Size) -> (Code -> Real) -> FreeMon Code -> TopK k` | Statically bounded top-`k` selection (`TopK : Size -> Type 0`, `topKItems`, `topKLen`), sorted by descending `Real` score and ascending assoc-normal-form SHA-256 hash tie-break (section 2, Retrieval; ruled `Q-S1-5 (a)`, M3, `Q-S4-1 (a)`, `Q-S4-2 (a)`) |
+| `retrieve` | `(k : Size) -> Code -> Codebase -> TopK k` | `top_k k (fun c => sim (embed q) (embed c)) (range cb)` (section 2, Retrieval; ruled `Q-S1-5 (a)`, `Q-S4-1 (a)`) |
+| `apply` | `Addr -> Code -> Code -> Option Code -> Code` | Checked candidate filler with deterministic splice fallback and boundary slices `codeOn`/`codeOff` enforcing L2 (on `phi` = snippet, off `phi` = original), paired with cubical `hcomp` box filler `applyFill` (section 2, Fast apply; section 3; ruled M2) |
+| `rewrite` | `(k : Size) -> Code -> Addr -> (Code -> Code) -> (Code -> Option Code) -> Codebase -> Codebase` | Pure model-free rewrite step: retrieves top-`k` sites, applies caller proposal and optional candidate via `apply`, and builds the updated `Codebase` (section 2, Retrieval; ruled M4, M5) |
+| `hcomp`, `hfill`, `compPath`, `compPathAssoc`, `transp`, `Glue` | Cubical TT primitives and domain defs | Open-box filling, internal filler path, path composition (`compPath = trans Code`) and associativity witness (`compPathAssoc` via `codeIsSet`), transport and univalence glueing for refactoring paths (section 2, Methodology, Fast apply, Univalence; S2 and S4) |
 
 Laws checked by the compiler and law suite (S6, `docs/PLAN.md` section 7):
 
@@ -160,6 +161,19 @@ Laws checked by the compiler and law suite (S6, `docs/PLAN.md` section 7):
 - L3 (type-class morphism): `mu . rewrite = rewrite_Meaning . mu`.
 - L4 (rewrite composition): sequential rewrites compose by `compPath`.
 - L5 (univalence and refactoring): registered refactoring equivalences induce paths in `Code`, backed by built-in verified equivalences and user `Path` or `Glue` proof terms (ruling `Q-S1-4 (a)`).
+
+Exact normal forms use two literal forms in both guest and kit mode.
+`realBits N` takes an unsigned 64-bit decimal literal and interprets its
+bits as a signed `Real`. `vecBits vHEX` takes exactly 3072 lowercase hex
+digits after `v`: 192 packed 64-bit words, each printed most significant
+hex digit first. The low 16 bits of each word hold its first component.
+These payloads are checked as literal syntax and do not expose guest
+`Nat` values. Export uses them for computed scores and nonuniform vectors
+in normalized types, so these types round-trip without losing bits.
+
+`rewrite` uses `rewriteEntries` to replace each selected occurrence once
+in the original collection order. Unselected entries remain in the
+codebase; a zero-limit rewrite returns the original entries.
 
 ## 7. Target and instance encoding
 
@@ -300,25 +314,22 @@ The facts from `probe/CAPABILITY.md` that set the design:
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
 `build/fronttool`, `build/pathtool`, `build/notraptool`, `build/storetool`
-and `build/checkerhashtool`): 32 examples check, 17 parse refusals, 173 check
-refusals (including `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`, `SYSTEM_COVER`,
-`GLUE_EQUIV` and domain rows), 10 kit-only refusals, 113 evals, 32 IR
-lowerings, 6 IR refusals, 2 golden IR lowerings, 4 notrap module checks, 10
-notrap bad rows, 12 spine evals, 35 Wasm modules pass `wasm-validate`,
-`build/notraptool` and `wasm-objdump -x`, 2333 differential cases compare
-Wasm against `langc eval` with 0 mismatches and 0 traps, the SQLite probe
-passes, 15 S3 store checks pass (SHA-256 FIPS 180-4 vectors, alpha/comment
-invariance, FK/CHECK/`equiv`/`vectors` checks, static `src/db` R1 scan,
-multi-namespace `export` -> `add` round-trip, idempotent `add`, 1-row
-metadata `rename`, transitive same-type rehash and namespace isolation,
-type-change refusal + rollback + atomic all-dependents update, type-alias
-breakage rollback, `checker_hash` list/header/sensitivity, `checker_hash`
-invalidation, `Corrupt`/`Full`/`Busy`/blocked-`txlog` negative controls, all 8
-query kinds, and the S3 review regression suite), a dash scan forbids U+2013
-and U+2014 outside `design/DESIGN.md`, and
-review, domain and path regressions pass. There is no axiom report because
-kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in a program. S7 adds the JS
-no-`throw` scan.
+and `build/checkerhashtool`): 32 examples check (including guest
+`examples/base-signature.lang` and kit `examples/sim-bounds.lang`), 16 parse
+refusals, 145 check refusals (after pruning pontoon `REFUSE_SIG`,
+`REFUSE_STATE`, `REFUSE_HISTORY_WRITE`, `REFUSE_LAW` and `REFUSE_MAP` and
+adding 6 S4 rows; keeping `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`,
+`SYSTEM_COVER`, `GLUE_EQUIV` and domain rows), 8 kit-only refusals, 130 evals,
+32 IR lowerings, 6 IR refusals (including `test/ir/base-sim.lang`), 2 golden
+IR lowerings, 3 notrap module checks, 10 notrap bad rows, 12 spine evals, 35
+Wasm modules pass `wasm-validate`, `build/notraptool` and `wasm-objdump -x`,
+2332 differential cases compare Wasm against `langc eval` with 0 mismatches
+and 0 traps, the SQLite probe passes, 16 store checks pass (all 15 S3 store
+checks plus S4 guest/kit `export` -> `add` identical-hash round-trip and
+`checker_hash` match), a dash scan forbids U+2013 and U+2014 outside
+`design/DESIGN.md`, and review, domain and path regressions pass. There is no
+axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in a
+program. S7 adds the JS no-`throw` scan.
 
 ## 9. Open items
 
@@ -401,7 +412,12 @@ O20 records the host CLI gap found by the probe.
   `formers/tcc-wasm.md` F6, F15): only `domain/domain.lang` can declare a
   family (`REFUSE_DATA`), constructors take parameter arguments first, and
   run-time folds over two-branch trees refuse with `REFUSE_RUNTIME_TREE`.
-  Not ruled (slice S4).
+  Ruled 2026-12-09 `Q-S4-1 (a)` (`docs/PLAN.md` section 1): `Real` is the
+  exact signed `i64` score, `Vec` is 768 x `int16` fixed point, `sim` is the
+  exact `i64` dot product (bound `768 * 2^30`, no float), `Name` stays only
+  if an operation uses it, `top_k` has the static `k` in its type, and
+  `range : Codebase -> FreeMon Code`. S4 also prunes the unused pontoon
+  checks of `Q-S2-6 (a)`.
 - O19 (`Q-S5-1`). Byte-exact prompt templates and embed context length
   alignment (CodeRankEmbed card 8192 vs local Ollama 2048; S1 fetched the
   cards through a summary model, not raw bytes). Not ruled (slice S5).
@@ -411,6 +427,12 @@ O20 records the host CLI gap found by the probe.
   text or Wasm only. Database verbs (`add`, `rename`, `export`, `query`) are
   implemented in S3; target and agent verbs come in S7 to S9 (`--esm`,
   `--txn`, `--riscv`, `--evm`) and S10 (`fmt`, `check --json`, `mcp`).
+- O21 (`Q-S4-2`). Law L1 on the HIT `Code` for `embed`, `mu` and `top_k`.
+  RULED 2026-12-09 (USER): (a) `Vec` and `Real` get total builtin set
+  proofs (`vecIsSet`, `realIsSet`: finite data with decidable equality);
+  `embed`, `mu` and `top_k` are folds over `Code` into those sets; the M1
+  stored-vector key is an assoc-normal-form hash, so the `codeAssoc` case
+  is `refl`.
 
 ## 10. Milestones
 
@@ -422,9 +444,12 @@ O20 records the host CLI gap found by the probe.
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
 Status (M1, 2026-12-09): M0 is complete (S0 at `4dba639`, S1 at `6613505`, S2
-at `fb52e86`). S3 is complete and staged (`Q-S3-1 (a)` and `Q-S3-2 (a)`
-ruled, SQLite `3.54.1` linked into `build/langc`, domain-tagged SHA-256
-hashing, `checker_hash` invalidation, typed `DbFault`, atomic `add`,
-`rename`, `export` and 8-kind `query` CLI, 15 S3 store gate checks green
-alongside all S2 counts). S4 (base signature without models, ruling `Q-S4-1`
-and pruning unused pontoon checks kept under `Q-S2-6 (a)`) is next.
+at `fb52e86`). M1 slices S3 (`eabca38`) and S4 (staged) are complete: S4
+ruled `Q-S4-1 (a)` and `Q-S4-2 (a)`, pruned the five pontoon checks kept
+under `Q-S2-6 (a)`, and implemented the model-free base signature (`Code`
+with `codeAtom`/`codeNorm`, `Codebase`, `Meaning`, `Vec`, `Real`, `realIsSet`,
+`vecIsSet`, `mu`, `embed`, `sim`, `top_k`/`TopK`, `range`, `retrieve`,
+`apply`/`applyFill`/`codeOn`/`codeOff`, `compPath`/`compPathAssoc`, `rewrite`)
+with 16 store checks (including S4 `export` -> `add` round-trips) and 0
+failures. S5 (host models CodeRankEmbed Q8_0 and FastApply-1.5B Q8_0 via
+fault-injected Ollama HTTP shims, ruling `Q-S5-1`) is next.

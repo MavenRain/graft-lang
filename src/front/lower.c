@@ -655,10 +655,6 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FM_LEN:
     return refuse(l, "len (the op count of a FreeMon trace at run time)");
   case OP_ELIM:
-  case OP_KMAP:
-  case OP_KMAP_OF:
-  case OP_KMAP_GET:
-  case OP_KMAP_SET:
   case OP_FIN:
   case OP_FIN_ADD:
   case OP_FIN_NEG:
@@ -666,7 +662,30 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_GLUE:
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
-    return refuse(l, "an elim, KMap, Fin or Glue operation");
+    return refuse(l, "an elim, Fin or Glue operation");
+  case OP_REAL:
+  case OP_REAL_VAL:
+  case OP_REAL_ZERO:
+  case OP_REAL_OF:
+  case OP_REAL_FROM_SIZE:
+  case OP_REAL_NEG:
+  case OP_REAL_LE:
+  case OP_REAL_SQUASH:
+  case OP_VEC:
+  case OP_VEC_VAL:
+  case OP_VEC_ZERO:
+  case OP_VEC_FILL:
+  case OP_VEC_AXIS:
+  case OP_VEC_AT:
+  case OP_VEC_SQUASH:
+  case OP_SIM:
+  case OP_EMBED_NORM:
+  case OP_TOP_K:
+  case OP_APPLY:
+  case OP_CODE_ON:
+  case OP_CODE_OFF:
+  case OP_REWRITE_ENTRIES:
+    return refuse(l, "a Real, Vec or base-signature operation");
   }
   return internal(l, "an unknown operation");
 }
@@ -1254,10 +1273,6 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FM_LEN:
     return refuse(l, "len (the op count of a FreeMon trace at run time)");
   case OP_ELIM:
-  case OP_KMAP:
-  case OP_KMAP_OF:
-  case OP_KMAP_GET:
-  case OP_KMAP_SET:
   case OP_FIN:
   case OP_FIN_ADD:
   case OP_FIN_NEG:
@@ -1265,7 +1280,30 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_GLUE:
   case OP_GLUE_ELEM:
   case OP_UNGLUE:
-    return refuse(l, "an elim, KMap, Fin or Glue operation");
+    return refuse(l, "an elim, Fin or Glue operation");
+  case OP_REAL:
+  case OP_REAL_VAL:
+  case OP_REAL_ZERO:
+  case OP_REAL_OF:
+  case OP_REAL_FROM_SIZE:
+  case OP_REAL_NEG:
+  case OP_REAL_LE:
+  case OP_REAL_SQUASH:
+  case OP_VEC:
+  case OP_VEC_VAL:
+  case OP_VEC_ZERO:
+  case OP_VEC_FILL:
+  case OP_VEC_AXIS:
+  case OP_VEC_AT:
+  case OP_VEC_SQUASH:
+  case OP_SIM:
+  case OP_EMBED_NORM:
+  case OP_TOP_K:
+  case OP_APPLY:
+  case OP_CODE_ON:
+  case OP_CODE_OFF:
+  case OP_REWRITE_ENTRIES:
+    return refuse(l, "a Real, Vec or base-signature operation");
   }
   return internal(l, "an unknown operation");
 }

@@ -113,14 +113,22 @@ typedef enum {
   RULE_FITS,          /* fits */
   RULE_FITS_OF,       /* addFits a b, mulFits a b */
   RULE_NAT_FITS,      /* natAdd a b w, natMul a b w: the evidence argument */
-  RULE_KMAP,
-  RULE_KMAP_GET,
-  RULE_KMAP_SET,
   RULE_FIN,
   RULE_FIN_OP,
   RULE_GLUE,
   RULE_GLUE_ELEM,
   RULE_UNGLUE,
+  RULE_REAL,      /* graft S4: Real -> Real / Real -> Vec */
+  RULE_REAL_LE,   /* realLe : Real -> Real -> Sum Unit Unit */
+  RULE_SQUASH,    /* realSquash, vecSquash : set truncation squares (Q-S4-2 (a)) */
+  RULE_SIZE_REAL, /* realFromSize, vecAxis, vecAt */
+  RULE_VEC,       /* sim : Vec -> Vec -> Real */
+  RULE_EMBED_NORM,/* embedNorm : CodeNorm -> Vec */
+  RULE_TOP_K,     /* top_k : (k : Size) -> (Code -> Real) -> FreeMon Code -> TopK k */
+  RULE_APPLY,     /* apply : Addr -> Code -> Code -> Option Code -> Code */
+  RULE_CODE_SLICE, /* codeOn, codeOff : Addr -> Code -> Code -> CodeNorm */
+  RULE_BITS,      /* exact Real and Vec literals, with no guest Nat values */
+  RULE_REWRITE_ENTRIES
 } Rule;
 
 typedef struct {
@@ -193,16 +201,34 @@ static const Builtin BUILTINS[] = {
   {"natEq", 2, RULE_NAT2, OP_NAT_EQ, OP_FLAG, 0, VIS_INTERNAL},
   {"natLe", 2, RULE_NAT2, OP_NAT_LE, OP_FLAG, 0, VIS_INTERNAL},
   {"flagIf", 3, RULE_FLAG_IF, OP_FLAG_IF, OP_FLAG, 0, VIS_INTERNAL},
-  {"Map", 2, RULE_KMAP, OP_KMAP, OP_NAT, 0, VIS_INTERNAL},
-  {"mapEmpty", 0, RULE_EMPTY, OP_KMAP_OF, OP_KMAP, 0, VIS_INTERNAL},
-  {"mapGet", 2, RULE_KMAP_GET, OP_KMAP_GET, OP_KMAP, 0, VIS_INTERNAL},
-  {"mapSet", 3, RULE_KMAP_SET, OP_KMAP_SET, OP_KMAP, 0, VIS_INTERNAL},
   {"natDiv", 2, RULE_DIV, OP_NAT_DIV, OP_NAT, 0, VIS_INTERNAL},
   {"natMod", 2, RULE_DIV, OP_NAT_MOD, OP_NAT, 0, VIS_INTERNAL},
   {"NonZero", 1, RULE_NONZERO, OP_NONZERO, OP_NAT, 0, VIS_INTERNAL},
   {"nonZero", 1, RULE_NONZERO_OF, OP_NONZERO_OF, OP_OPTION, 0, VIS_INTERNAL},
   {"nonZeroValue", 1, RULE_NONZERO_VALUE, OP_NONZERO_VALUE, OP_NAT, 0, VIS_INTERNAL},
   {"len", 2, RULE_LEN, OP_FM_LEN, OP_NAT, 0, VIS_GUEST},
+  {"Real", 0, RULE_TYPE0, OP_REAL, OP_NAT, 0, VIS_GUEST},
+  {"realBits", 1, RULE_BITS, OP_REAL_VAL, OP_REAL, 0, VIS_GUEST},
+  {"realZero", 0, RULE_VALUE0, OP_REAL_ZERO, OP_REAL, 0, VIS_GUEST},
+  {"realOf", 1, RULE_NAT2, OP_REAL_OF, OP_REAL, 0, VIS_INTERNAL},
+  {"realFromSize", 1, RULE_SIZE_REAL, OP_REAL_FROM_SIZE, OP_REAL, 0, VIS_GUEST},
+  {"realNeg", 1, RULE_REAL, OP_REAL_NEG, OP_REAL, 0, VIS_GUEST},
+  {"realLe", 2, RULE_REAL_LE, OP_REAL_LE, OP_SUM, 0, VIS_GUEST},
+  {"realSquash", 6, RULE_SQUASH, OP_REAL_SQUASH, OP_REAL, 0, VIS_GUEST},
+  {"Vec", 0, RULE_TYPE0, OP_VEC, OP_NAT, 0, VIS_GUEST},
+  {"vecBits", 1, RULE_BITS, OP_VEC_VAL, OP_VEC, 0, VIS_GUEST},
+  {"vecZero", 0, RULE_VALUE0, OP_VEC_ZERO, OP_VEC, 0, VIS_GUEST},
+  {"vecFill", 1, RULE_REAL, OP_VEC_FILL, OP_VEC, 0, VIS_GUEST},
+  {"vecAxis", 2, RULE_SIZE_REAL, OP_VEC_AXIS, OP_VEC, 0, VIS_GUEST},
+  {"vecAt", 2, RULE_SIZE_REAL, OP_VEC_AT, OP_REAL, 0, VIS_GUEST},
+  {"vecSquash", 6, RULE_SQUASH, OP_VEC_SQUASH, OP_VEC, 0, VIS_GUEST},
+  {"sim", 2, RULE_VEC, OP_SIM, OP_REAL, 0, VIS_GUEST},
+  {"embedNorm", 1, RULE_EMBED_NORM, OP_EMBED_NORM, OP_VEC, 0, VIS_GUEST},
+  {"top_k", 3, RULE_TOP_K, OP_TOP_K, OP_NAT, 0, VIS_GUEST},
+  {"apply", 4, RULE_APPLY, OP_APPLY, OP_NAT, 0, VIS_GUEST},
+  {"codeOn", 3, RULE_CODE_SLICE, OP_CODE_ON, OP_NAT, 0, VIS_GUEST},
+  {"codeOff", 3, RULE_CODE_SLICE, OP_CODE_OFF, OP_NAT, 0, VIS_GUEST},
+  {"rewriteEntries", 6, RULE_REWRITE_ENTRIES, OP_REWRITE_ENTRIES, OP_NAT, 0, VIS_GUEST},
 };
 
 #define BUILTIN_COUNT ((uint32_t)(sizeof BUILTINS / sizeof BUILTINS[0]))
@@ -723,7 +749,7 @@ static const Core *rule_inj(Call *k) {
 
 static const Core *rule_empty(Call *k) {
   if (!val_is(k->hint, k->b->result))
-    return need_type(k, k->b->result == OP_OPTION ? "Option A" : k->b->result == OP_KMAP ? "Map K V" : "List A");
+    return need_type(k, k->b->result == OP_OPTION ? "Option A" : "List A");
   k->type = k->hint;
   return op3(k->c, k->b->op, 0, 0, NULL, NULL, NULL);
 }
@@ -2331,42 +2357,187 @@ static const Core *rule_flag_if(Call *k) {
   return op3(c, OP_FLAG_IF, 0, 3, b, yes, no);
 }
 
-static int kmap_word(const Value *t, int flag_ok) {
-  return val_is(t, OP_NAT) || (flag_ok && val_is(t, OP_FLAG));
-}
-
-/* Map K V (slice K4a0): K is Nat. V is Nat or Flag. */
-static const Core *rule_kmap(Call *k) {
-  const Core *t = rule_type2(k);
-  const Value *v = here(k->c, t);
-  if (v == NULL)
+static const Value *domain_family_val(Checker *c, const char *name, const Value *arg) {
+  uint32_t fam = find_family(c->m, name);
+  if (fam == NO_FAMILY) {
+    FAIL(c, "NAME_UNKNOWN", "%s is not declared in the domain", name);
     return NULL;
-  if (!kmap_word(v->args[0], 0))
-    return nul(FAIL(k->c, "REFUSE_MAP", "the key type of a Map must be Nat, found %s", show(k->c, v->args[0])));
-  if (!kmap_word(v->args[1], 1))
-    return nul(FAIL(k->c, "REFUSE_MAP", "the value type of a Map must be Nat or Flag, found %s", show(k->c, v->args[1])));
-  return t;
+  }
+  return val_op(c->m, VAL_OP, OP_FAMILY, fam, 0, arg == NULL ? NULL : &arg, arg == NULL ? 0u : 1u);
 }
 
-/* mapGet m k and mapSet m k v (slice K4a0). The core puts V first, so the
-   evaluator can make the zero value of V. */
-static const Core *kmap_access(Call *k, int set) {
+/* realLe a b : Sum Unit Unit (inl unit when a <= b, inr unit when a > b). */
+static const Core *rule_real_le(Call *k) {
   Checker *c = k->c;
-  const Value *t = set && val_is(k->hint, OP_KMAP) ? k->hint : NULL;
-  const Core *map = t != NULL ? check(c, k->args[0], t) : infer(c, k->args[0], &t);
-  const Core *key;
-  const Core *args[4];
-  if (map == NULL)
+  const Value *rt = tyop(c, OP_REAL, 0, NULL, NULL, NULL);
+  const Value *ut = tyop(c, OP_UNIT, 0, NULL, NULL, NULL);
+  const Core *a = check(c, k->args[0], rt);
+  const Core *b = a == NULL ? NULL : check(c, k->args[1], rt);
+  if (b == NULL)
     return NULL;
-  if (!val_is(t, OP_KMAP))
-    return nul(FAIL(c, "TYPE_MISMATCH", "%s needs a Map K V, found %s", k->b->name, show(c, t)));
-  key = check(c, k->args[1], t->args[0]);
-  args[0] = op3(c, t->args[1]->op, 0, 0, NULL, NULL, NULL);
-  args[1] = map;
-  args[2] = key;
-  args[3] = set && key != NULL ? check(c, k->args[2], t->args[1]) : NULL;
-  k->type = set ? t : t->args[1];
-  return core_op(c, k->b->op, 0, 0, args, set ? 4u : 3u);
+  k->type = tyop(c, OP_SUM, 2, ut, ut, NULL);
+  return op3(c, OP_REAL_LE, 0, 2, a, b, NULL);
+}
+
+/* realSquash / vecSquash x y p q i j : T (Q-S4-2 (a) total set proof). */
+static const Core *rule_squash(Call *k) {
+  Checker *c = k->c;
+  const Value *t = tyop(c, k->b->result, 0, NULL, NULL, NULL);
+  const Core *tc = op3(c, k->b->result, 0, 0, NULL, NULL, NULL);
+  const Core *args[6];
+  const Value *pt;
+  args[0] = check(c, k->args[0], t);
+  args[1] = args[0] == NULL ? NULL : check(c, k->args[1], t);
+  pt = args[1] == NULL ? NULL : here(c, core_ends(c, CORE_PATHP, "_", NULL, tc, args[0], args[1]));
+  args[2] = pt == NULL ? NULL : check(c, k->args[2], pt);
+  args[3] = args[2] == NULL ? NULL : check(c, k->args[3], pt);
+  args[4] = args[3] == NULL ? NULL : check(c, k->args[4], interval_type(c));
+  args[5] = args[4] == NULL ? NULL : check(c, k->args[5], interval_type(c));
+  if (args[5] == NULL)
+    return NULL;
+  k->type = t;
+  return core_op(c, k->b->op, 0, 0, args, 6);
+}
+
+/* realFromSize : Size -> Real, vecAxis : Size -> Real -> Vec,
+   vecAt : Size -> Vec -> Real. */
+static const Core *rule_size_real(Call *k) {
+  Checker *c = k->c;
+  const Value *st = domain_family_val(c, "Size", NULL);
+  const Core *a0 = st == NULL ? NULL : check(c, k->args[0], st);
+  if (a0 == NULL)
+    return NULL;
+  if (k->b->op == OP_REAL_FROM_SIZE) {
+    k->type = tyop(c, OP_REAL, 0, NULL, NULL, NULL);
+    return op3(c, OP_REAL_FROM_SIZE, 0, 1, a0, NULL, NULL);
+  }
+  {
+    const Value *t1 = tyop(c, k->b->op == OP_VEC_AXIS ? OP_REAL : OP_VEC, 0, NULL, NULL, NULL);
+    const Core *a1 = check(c, k->args[1], t1);
+    if (a1 == NULL)
+      return NULL;
+    k->type = tyop(c, k->b->result, 0, NULL, NULL, NULL);
+    return op3(c, k->b->op, 0, 2, a0, a1, NULL);
+  }
+}
+
+/* embedNorm : CodeNorm -> Vec (M1 stub over assoc-normal-form tokens). */
+static const Core *rule_embed_norm(Call *k) {
+  Checker *c = k->c;
+  const Value *nt = domain_family_val(c, "CodeNorm", NULL);
+  const Core *a0 = nt == NULL ? NULL : check(c, k->args[0], nt);
+  if (a0 == NULL)
+    return NULL;
+  k->type = tyop(c, OP_VEC, 0, NULL, NULL, NULL);
+  return op3(c, OP_EMBED_NORM, 0, 1, a0, NULL, NULL);
+}
+
+/* top_k : (k : Size) -> (Code -> Real) -> FreeMon Code -> TopK k. */
+static const Core *rule_top_k(Call *k) {
+  Checker *c = k->c;
+  const Value *st = domain_family_val(c, "Size", NULL);
+  const Value *ct = st == NULL ? NULL : domain_family_val(c, "Code", NULL);
+  const Value *fmt = ct == NULL ? NULL : domain_family_val(c, "FreeMon", ct);
+  const Core *a0 = fmt == NULL ? NULL : check(c, k->args[0], st);
+  const Value *kv = a0 == NULL ? NULL : here(c, a0);
+  const Value *score_t = kv == NULL ? NULL : val_arrow(c->m, ct, tyop(c, OP_REAL, 0, NULL, NULL, NULL));
+  const Core *a1 = score_t == NULL ? NULL : check(c, k->args[1], score_t);
+  const Core *a2 = a1 == NULL ? NULL : check(c, k->args[2], fmt);
+  const Value *res = a2 == NULL ? NULL : domain_family_val(c, "TopK", kv);
+  if (res == NULL)
+    return NULL;
+  k->type = res;
+  return op3(c, OP_TOP_K, 0, 3, a0, a1, a2);
+}
+
+/* apply : Addr -> Code -> Code -> Option Code -> Code (M2 checked filler). */
+static const Core *rule_apply(Call *k) {
+  Checker *c = k->c;
+  const Value *at = domain_family_val(c, "Addr", NULL);
+  const Value *ct = at == NULL ? NULL : domain_family_val(c, "Code", NULL);
+  const Value *opt = ct == NULL ? NULL : tyop(c, OP_OPTION, 1, ct, NULL, NULL);
+  const Core *args[4];
+  args[0] = opt == NULL ? NULL : check(c, k->args[0], at);
+  args[1] = args[0] == NULL ? NULL : check(c, k->args[1], ct);
+  args[2] = args[1] == NULL ? NULL : check(c, k->args[2], ct);
+  args[3] = args[2] == NULL ? NULL : check(c, k->args[3], opt);
+  if (args[3] == NULL)
+    return NULL;
+  k->type = ct;
+  return core_op(c, OP_APPLY, 0, 0, args, 4);
+}
+
+/* codeOn / codeOff : Addr -> Code -> Code -> CodeNorm (L2 boundary slices). */
+static const Core *rule_code_slice(Call *k) {
+  Checker *c = k->c;
+  const Value *at = domain_family_val(c, "Addr", NULL);
+  const Value *ct = at == NULL ? NULL : domain_family_val(c, "Code", NULL);
+  const Value *nt = ct == NULL ? NULL : domain_family_val(c, "CodeNorm", NULL);
+  const Core *a0 = nt == NULL ? NULL : check(c, k->args[0], at);
+  const Core *a1 = a0 == NULL ? NULL : check(c, k->args[1], ct);
+  const Core *a2 = a1 == NULL ? NULL : check(c, k->args[2], ct);
+  if (a2 == NULL)
+    return NULL;
+  k->type = nt;
+  return op3(c, k->b->op, 0, 3, a0, a1, a2);
+}
+
+static const Core *rule_rewrite_entries(Call *k) {
+  Checker *c = k->c;
+  const Value *st = domain_family_val(c, "Size", NULL);
+  const Value *ct = domain_family_val(c, "Code", NULL);
+  const Value *at = domain_family_val(c, "Addr", NULL);
+  const Value *fmt = ct == NULL ? NULL : domain_family_val(c, "FreeMon", ct);
+  const Value *opt = ct == NULL ? NULL : tyop(c, OP_OPTION, 1, ct, NULL, NULL);
+  const Core *args[6];
+  const Value *kv;
+  const Value *top;
+  if (st == NULL || at == NULL || fmt == NULL || opt == NULL) return NULL;
+  args[0] = check(c, k->args[0], st);
+  kv = args[0] == NULL ? NULL : here(c, args[0]);
+  top = kv == NULL ? NULL : domain_family_val(c, "TopK", kv);
+  args[1] = top == NULL ? NULL : check(c, k->args[1], at);
+  args[2] = args[1] == NULL ? NULL : check(c, k->args[2], val_arrow(c->m, ct, ct));
+  args[3] = args[2] == NULL ? NULL : check(c, k->args[3], val_arrow(c->m, ct, opt));
+  args[4] = args[3] == NULL ? NULL : check(c, k->args[4], top);
+  args[5] = args[4] == NULL ? NULL : check(c, k->args[5], fmt);
+  if (args[5] == NULL) return NULL;
+  k->type = fmt;
+  return core_op(c, OP_REWRITE_ENTRIES, 0, 0, args, 6);
+}
+
+/* Literal payloads are syntax, never evaluated as guest Nat or names.
+   A Vec payload has one v prefix and 192 packed words of 16 hex digits. */
+static const Core *rule_bits(Call *k) {
+  Checker *c = k->c;
+  const Term *t = k->args[0];
+  const Core *words[VEC_WORDS];
+  uint32_t w;
+  if (k->b->op == OP_REAL_VAL) {
+    if (t->kind != TERM_NAT)
+      return nul(FAIL(c, "TYPE_MISMATCH", "realBits needs one unsigned 64-bit literal"));
+    k->type = tyop(c, OP_REAL, 0, NULL, NULL, NULL);
+    return op3(c, OP_REAL_VAL, 0, 1, core_leaf(c, CORE_NAT, t->nat), NULL, NULL);
+  }
+  if (t->kind != TERM_VAR || t->name == NULL || t->name[0] != 'v'
+      || strlen(t->name) != 1u + 16u * VEC_WORDS)
+    return nul(FAIL(c, "TYPE_MISMATCH", "vecBits needs v followed by 3072 hex digits"));
+  for (w = 0; w < VEC_WORDS; w++) {
+    uint64_t bits = 0;
+    uint32_t j;
+    for (j = 0; j < 16u; j++) {
+      unsigned char ch = (unsigned char)t->name[1u + 16u * w + j];
+      unsigned digit;
+      if (ch >= '0' && ch <= '9') digit = ch - '0';
+      else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10u;
+      else return nul(FAIL(c, "TYPE_MISMATCH", "vecBits needs lowercase hex digits"));
+      bits = (bits << 4u) | digit;
+    }
+    words[w] = core_leaf(c, CORE_NAT, bits);
+    if (words[w] == NULL) return NULL;
+  }
+  k->type = tyop(c, OP_VEC, 0, NULL, NULL, NULL);
+  return core_op(c, OP_VEC_VAL, 0, 0, words, VEC_WORDS);
 }
 
 static const Core *rule(Call *k) {
@@ -2468,12 +2639,28 @@ static const Core *rule(Call *k) {
     return rule_fits_of(k);
   case RULE_NAT_FITS:
     return rule_nat_fits(k);
-  case RULE_KMAP:
-    return rule_kmap(k);
-  case RULE_KMAP_GET:
-    return kmap_access(k, 0);
-  case RULE_KMAP_SET:
-    return kmap_access(k, 1);
+  case RULE_REAL:
+    return rule_prim(k, OP_REAL);
+  case RULE_REAL_LE:
+    return rule_real_le(k);
+  case RULE_SQUASH:
+    return rule_squash(k);
+  case RULE_SIZE_REAL:
+    return rule_size_real(k);
+  case RULE_VEC:
+    return rule_prim(k, OP_VEC);
+  case RULE_EMBED_NORM:
+    return rule_embed_norm(k);
+  case RULE_TOP_K:
+    return rule_top_k(k);
+  case RULE_APPLY:
+    return rule_apply(k);
+  case RULE_CODE_SLICE:
+    return rule_code_slice(k);
+  case RULE_BITS:
+    return rule_bits(k);
+  case RULE_REWRITE_ENTRIES:
+    return rule_rewrite_entries(k);
   }
   return NULL;
 }
@@ -3305,7 +3492,6 @@ static int check_field(Checker *c, uint32_t fam, const Field *field, FieldInfo *
   out->recursive = c->self_uses > 0u && !(t->kind == CORE_PATHP && c->field_rec);
   out->dependent = c->field_dep;
   out->over_recursive = c->field_rec;
-  out->history = field->history;
   if (has_type_param(&c->m->families[fam]) && !cell_field(c, fam, out, earlier, field_count))
     return 0;
   if (out->recursive && !own_family(c->m, fam, t, earlier))
@@ -3542,8 +3728,6 @@ static int check_ctor(Checker *c, uint32_t fam, const Ctor *ctor, uint32_t slot)
   return 1;
 }
 
-static int kernel_sig(Checker *c, const Decl *d);
-
 /* T has a free variable NAME. A local binder can shadow a block sort. */
 static int names_var(const Term *t, const char *name) {
   if (t == NULL)
@@ -3666,7 +3850,7 @@ static int check_family(Checker *c, const Decl *d) {
     m->ctor_count = first_ctor;
     for (s = 0; s < count; s++) {
       m->def = d[s].name;
-      if (s > 0u && (!kernel_sig(c, &d[s]) || !name_free(c, d[s].name)))
+      if (s > 0u && !name_free(c, d[s].name))
         return 0;
       if (!header_order(c, d, s, count) || !check_header(c, &d[s], first + s, first, count, universes[s]))
         return 0;
@@ -3698,392 +3882,21 @@ static int check_family(Checker *c, const Decl *d) {
   }
   if (count == 1u && has_type_param(&m->families[first]) && !cell_generators(c, d, first))
     return 0;
-  /* A sealed family is a cell monad (the law-only rule). */
-  if (d->is_sealed && (count != 1u || !has_type_param(&m->families[first])))
-    return FAIL(c, "REFUSE_CELL", "%s is sealed but is not a cell monad: a sealed family has a type parameter and no and block (the law-only rule)", d->name);
-  for (s = 0; s < count; s++)
-    m->families[first + s].sealed = d[s].is_sealed;
   return 1;
-}
-
-/* Rule D-9 (slice K3c). The argument A of the history field K of the state
-   constructor CTOR is `F t` or `natAdd (F t) e w`, with F the projection of
-   the field. The evidence w has the type AddFits (F t) e (rule_nat_fits).
-   The guest takes `addFits (F t) e` apart with option or bind and writes
-   the constructor below the lambda that binds w. */
-static int history_arg_ok(uint32_t ctor, uint32_t k, const Core *a) {
-  const Core *x = a->kind == CORE_OP && a->op == OP_NAT_ADD && a->argc == 3u ? a->args[0] : a;
-  return x->kind == CORE_OP && x->op == OP_PROJ && x->inst == ctor && x->field == k;
-}
-
-static int is_family(const Value *t, uint32_t family);
-
-/* Rule D-9. The rule does not check the body of init or of
-   a definition with the type State after normalization. */
-static int history_root(const Machine *m, uint32_t j) {
-  return strcmp(m->defs[j].name, "init") == 0 || is_family(m->defs[j].type, m->state_family);
-}
-
-static int has_history(const Machine *m) {
-  const CtorInfo *ci;
-  uint32_t i;
-  if (!m->has_state)
-    return 0;
-  ci = &m->ctors[m->families[m->state_family].first_ctor];
-  for (i = 0; i < ci->field_count; i++) {
-    if (ci->fields[i].history)
-      return 1;
-  }
-  return 0;
-}
-
-/* 1 if the family State occurs in the type value V. The
-   codomain of a Pi or a Sigma opens at a fresh level, as conv_values does.
-   A variable can stand for State, including the payload type of an
-   existential package. A Lam, a stuck operation or a value that does not
-   open also gives 1. */
-static int mentions_state(Machine *m, uint32_t level, const Value *v) {
-  uint32_t i;
-  if (v == NULL)
-    return 1;
-  switch (v->kind) {
-  case VAL_NAT:
-  case VAL_UNIV:
-    return 0;
-  case VAL_PI:
-  case VAL_SIGMA:
-    return mentions_state(m, level, v->dom) || mentions_state(m, level + 1u, closure_apply(m, v, val_var(m, level)));
-  case VAL_APP:
-  case VAL_PAPP:
-    return mentions_state(m, level, v->dom) || mentions_state(m, level, v->arg);
-  case VAL_PLAM:
-    return mentions_state(m, level + 1u, closure_apply(m, v, val_ivar(m, level)));
-  case VAL_PATHP:
-    return mentions_state(m, level, v->args[0]) || mentions_state(m, level, v->args[1]) || mentions_state(m, level + 1u, closure_apply(m, v, val_ivar(m, level)));
-  case VAL_IVAL:
-    return 0;
-  case VAL_LAM:
-  case VAL_STUCK:
-  case VAL_VAR:
-    return 1;
-  case VAL_OP:
-    break;
-  }
-  if (is_family(v, m->state_family))
-    return 1;
-  for (i = 0; i < v->argc; i++) {
-    if (mentions_state(m, level, v->args[i]))
-      return 1;
-  }
-  return 0;
-}
-
-/* Rule D-9 (slice K3c) on the core term T of a definition. The names are
-   resolved, so a binder with the name of a field is a local and not the
-   field. Each use of the state constructor has all of its arguments and
-   keeps or adds to each history field. TYPED is 1 when State occurs in the
-   type of the definition: then T cannot refer to a definition that the rule
-   does not check (history_root). The rule goes below each binder, so it
-   checks a constructor in the lambda of option or bind. */
-static int history_ok(Checker *c, const Core *t, int typed) {
-  const Machine *m = c->m;
-  uint32_t i;
-  if (t == NULL || !m->has_state)
-    return 1;
-  switch (t->kind) {
-  case CORE_VAR:
-  case CORE_NAT:
-  case CORE_UNIV:
-  case CORE_IZERO:
-  case CORE_IONE:
-    return 1;
-  case CORE_GLOBAL:
-    if (typed && history_root(m, t->index))
-      return FAIL(c, "REFUSE_HISTORY_WRITE", "a definition with State in its type cannot refer to %s, because the history rule does not check %s (rule D-9)", m->defs[t->index].name, m->defs[t->index].name);
-    return 1;
-  case CORE_LAM:
-  case CORE_PI:
-  case CORE_SIGMA:
-  case CORE_PLAM:
-    return history_ok(c, t->a, typed) && history_ok(c, t->b, typed);
-  case CORE_APP:
-  case CORE_INEG:
-  case CORE_IMEET:
-  case CORE_IJOIN:
-    return history_ok(c, t->a, typed) && history_ok(c, t->b, typed);
-  case CORE_PATHP:
-  case CORE_PAPP:
-    return history_ok(c, t->a, typed) && history_ok(c, t->b, typed) && history_ok(c, t->args[0], typed) && history_ok(c, t->args[1], typed);
-  case CORE_OP:
-    break;
-  }
-  if (t->op == OP_CTOR && m->ctors[t->inst].family == m->state_family) {
-    const CtorInfo *ci = &m->ctors[t->inst];
-    if (t->argc < ci->field_count)
-      return FAIL(c, "REFUSE_HISTORY_WRITE", "%s must have all of its arguments (rule D-9)", ci->name);
-    for (i = 0; i < ci->field_count; i++) {
-      if (ci->fields[i].history && !history_arg_ok(t->inst, i, t->args[t->argc - ci->field_count + i]))
-        return FAIL(c, "REFUSE_HISTORY_WRITE", "the history field %s must be (%s t) or natAdd (%s t) e w, with w from addFits (%s t) e (rule D-9)", ci->fields[i].name, ci->fields[i].name, ci->fields[i].name, ci->fields[i].name);
-    }
-  }
-  for (i = 0; i < t->argc; i++) {
-    if (!history_ok(c, t->args[i], typed))
-      return 0;
-  }
-  return 1;
-}
-
-/* The design signature (orbit-lang S3): 11 types and 9
-   operations. A slot is a program definition of the slot type. A defined or
-   a primitive name is reserved until a later slice gives it (S4, S7, S8). */
-typedef enum {
-  SIG_TYPE,
-  SIG_OP
-} SigSort;
-
-typedef enum {
-  SIG_SLOT,
-  SIG_DEFINED,
-  SIG_PRIMITIVE
-} SigKind;
-
-typedef struct {
-  const char *name;
-  SigSort sort;
-  SigKind kind;
-} SigRow;
-
-static const SigRow SIGNATURE[] = {
-  {"Member", SIG_TYPE, SIG_SLOT},
-  {"Choice", SIG_TYPE, SIG_SLOT},
-  {"Outcome", SIG_TYPE, SIG_SLOT},
-  {"Group", SIG_TYPE, SIG_SLOT},
-  {"Config", SIG_TYPE, SIG_DEFINED},
-  {"Orbit", SIG_TYPE, SIG_DEFINED},
-  {"Constitution", SIG_TYPE, SIG_DEFINED},
-  {"Aggregation", SIG_TYPE, SIG_DEFINED},
-  {"Tally", SIG_TYPE, SIG_DEFINED},
-  {"orbitProj", SIG_OP, SIG_DEFINED},
-  {"act", SIG_OP, SIG_SLOT},
-  {"outcomeSet", SIG_OP, SIG_SLOT},
-  {"menu", SIG_OP, SIG_SLOT},
-  {"aggregate", SIG_OP, SIG_DEFINED},
-  {"gov", SIG_OP, SIG_DEFINED},
-  {"amend", SIG_OP, SIG_DEFINED},
-};
-
-#define SIG_COUNT ((uint32_t)(sizeof SIGNATURE / sizeof SIGNATURE[0]))
-
-/* The slot type of act: Group -> Config -> Config, Config = Member -> Choice. */
-static const Term SIG_MEMBER = {TERM_VAR, 0, 0, "Member", 0, NULL, NULL};
-static const Term SIG_CHOICE = {TERM_VAR, 0, 0, "Choice", 0, NULL, NULL};
-static const Term SIG_GROUP = {TERM_VAR, 0, 0, "Group", 0, NULL, NULL};
-static const Term SIG_CONFIG = {TERM_PI, 0, 0, NULL, 0, &SIG_MEMBER, &SIG_CHOICE};
-static const Term SIG_STEP = {TERM_PI, 0, 0, NULL, 0, &SIG_CONFIG, &SIG_CONFIG};
-static const Term SIG_ACT = {TERM_PI, 0, 0, NULL, 0, &SIG_GROUP, &SIG_STEP};
-
-/* The slot types of outcomeSet and menu (Q3). */
-static const Term SIG_OUTCOME = {TERM_VAR, 0, 0, "Outcome", 0, NULL, NULL};
-static const Term SIG_IS_SET = {TERM_VAR, 0, 0, "isSet", 0, NULL, NULL};
-static const Term SIG_OUTCOME_SET = {TERM_APP, 0, 0, NULL, 0, &SIG_IS_SET, &SIG_OUTCOME};
-static const Term SIG_CONSTITUTION = {TERM_VAR, 0, 0, "Constitution", 0, NULL, NULL};
-static const Term SIG_MENU = {TERM_PI, 0, 0, NULL, 0, &SIG_OUTCOME, &SIG_CONSTITUTION};
-
-/* An op slot: its slot type, the program slots and the kernel name that the
-   type uses (a slot is checked only after them, so the check of its type
-   meets no unknown name), and the type as the refusal shows it. */
-typedef struct {
-  const char *name;
-  const Term *type;
-  const char *program[3];
-  const char *kernel;
-  const char *shown;
-} OpSlot;
-
-static const OpSlot OP_SLOTS[] = {
-  {"act", &SIG_ACT, {"Member", "Choice", "Group"}, NULL, "Group -> (Member -> Choice) -> Member -> Choice, after Member, Choice and Group"},
-  {"outcomeSet", &SIG_OUTCOME_SET, {"Outcome", NULL, NULL}, NULL, "isSet Outcome, after Outcome"},
-  {"menu", &SIG_MENU, {"Outcome", NULL, NULL}, "Constitution", "Outcome -> Constitution, after Outcome and the DAO prelude"}
-};
-
-#define OP_SLOT_COUNT ((uint32_t)(sizeof OP_SLOTS / sizeof OP_SLOTS[0]))
-
-static uint32_t sig_row(const char *name) {
-  uint32_t i;
-  for (i = 0; i < SIG_COUNT && strcmp(SIGNATURE[i].name, name) != 0; i++)
-    ;
-  return i;
-}
-
-static const OpSlot *op_slot(const char *name) {
-  uint32_t i;
-  for (i = 0; i < OP_SLOT_COUNT && strcmp(OP_SLOTS[i].name, name) != 0; i++)
-    ;
-  return i == OP_SLOT_COUNT ? NULL : &OP_SLOTS[i];
-}
-
-static const char *slot_shown(const SigRow *row) {
-  const OpSlot *s;
-  switch (row->sort) {
-  case SIG_TYPE:
-    return "Type 0";
-  case SIG_OP:
-    break;
-  }
-  s = op_slot(row->name);
-  return s == NULL ? "an op slot type" : s->shown;
-}
-
-static int program_def(const Machine *m, const char *name) {
-  uint32_t i = find_def(m, name);
-  return i != NO_DEF && m->defs[i].origin == ORIGIN_PROGRAM;
-}
-
-/* TV is the slot type of ROW: Type 0 for a type slot; for an op slot, the
-   type of OP_SLOTS after the program slots and the kernel name it uses. */
-static int slot_ok(Checker *c, const SigRow *row, const Value *tv) {
-  uint64_t level = 0;
-  const OpSlot *s;
-  const Core *t;
-  uint32_t i;
-  switch (row->sort) {
-  case SIG_TYPE:
-    return conv_values(c->m, c->level, tv, val_univ(c->m, 0u));
-  case SIG_OP:
-    break;
-  }
-  s = op_slot(row->name);
-  if (s == NULL)
-    return 0;
-  for (i = 0; i < 3u && s->program[i] != NULL; i++) {
-    if (!program_def(c->m, s->program[i]))
-      return 0;
-  }
-  if (s->kernel != NULL && find_def(c->m, s->kernel) == NO_DEF)
-    return 0;
-  t = check_type(c, s->type, &level);
-  return t != NULL && conv_values(c->m, c->level, tv, here(c, t));
-}
-
-static int check_sig(Checker *c, const Decl *d, const Value *tv) {
-  uint32_t i = sig_row(d->name);
-  if (d->origin != ORIGIN_PROGRAM || i == SIG_COUNT)
-    return 1;
-  switch (SIGNATURE[i].kind) {
-  case SIG_SLOT:
-    return slot_ok(c, &SIGNATURE[i], tv) ? 1 : FAIL(c, "REFUSE_SIG", "the slot %s must have the type %s", d->name, slot_shown(&SIGNATURE[i]));
-  case SIG_DEFINED:
-  case SIG_PRIMITIVE:
-    break;
-  }
-  return FAIL(c, "REFUSE_SIG", "%s is a %s name of the design signature, reserved until a later slice gives it", d->name, SIGNATURE[i].kind == SIG_DEFINED ? "defined" : "primitive");
-}
-
-/* The kernel gives each defined name of the design signature: Orbit and
-   orbitProj after act (orbit-lang S4), the DAO prelude after the last of
-   act and outcomeSet, and each primitive name in the
-   ZK splice after Member, Choice and the DAO prelude (S8 B2b). A program
-   declaration of a defined or primitive name is REFUSE_SIG, before the
-   name check, so the code is the same before and after the kernel gives
-   it. */
-static int kernel_sig(Checker *c, const Decl *d) {
-  uint32_t i = sig_row(d->name);
-  if (d->origin != ORIGIN_PROGRAM || i == SIG_COUNT)
-    return 1;
-  switch (SIGNATURE[i].kind) {
-  case SIG_DEFINED:
-    return FAIL(c, "REFUSE_SIG", "%s is a defined name of the design signature; the kernel gives it (Orbit and orbitProj after act, the DAO prelude after act and outcomeSet)", d->name);
-  case SIG_PRIMITIVE:
-    return FAIL(c, "REFUSE_SIG", "%s is a primitive name of the design signature; the kernel gives it (the ZK splice after Member, Choice and the DAO prelude)", d->name);
-  case SIG_SLOT:
-    break;
-  }
-  return 1;
-}
-
-static uint32_t find_family(const Machine *m, const char *name);
-
-/* The law-only rule. 1 if the core term T uses a law-only name: a
-   law-only def, or an elim, a fold or a projection of a sealed family. The
-   arguments of the type former TRUNC (Trunc1) are skipped: an end point
-   under Trunc1 comes out only into a proposition. */
-static int law_uses(const Machine *m, uint32_t trunc, const Core *t) {
-  uint32_t i;
-  if (t == NULL)
-    return 0;
-  switch (t->kind) {
-  case CORE_VAR:
-  case CORE_NAT:
-  case CORE_UNIV:
-  case CORE_IZERO:
-  case CORE_IONE:
-    return 0;
-  case CORE_GLOBAL:
-    return m->defs[t->index].law_only;
-  case CORE_LAM:
-  case CORE_PI:
-  case CORE_SIGMA:
-  case CORE_APP:
-  case CORE_PLAM:
-  case CORE_INEG:
-  case CORE_IMEET:
-  case CORE_IJOIN:
-    return law_uses(m, trunc, t->a) || law_uses(m, trunc, t->b);
-  case CORE_PATHP:
-  case CORE_PAPP:
-    return law_uses(m, trunc, t->a) || law_uses(m, trunc, t->b) || law_uses(m, trunc, t->args[0]) || law_uses(m, trunc, t->args[1]);
-  case CORE_OP:
-    break;
-  }
-  if (t->op == OP_FAMILY && t->inst == trunc)
-    return 0;
-  /* OP_ELIM keeps the family + 1 in FIELD (0 for Sum and Unit). */
-  if ((t->op == OP_FOLD_FAMILY && m->families[t->inst].sealed) || (t->op == OP_ELIM && t->field != 0u && m->families[t->field - 1u].sealed) || (t->op == OP_PROJ && m->families[m->ctors[t->inst].family].sealed))
-    return 1;
-  for (i = 0; i < t->argc; i++) {
-    if (law_uses(m, trunc, t->args[i]))
-      return 1;
-  }
-  return 0;
-}
-
-/* The law-only rule: a law type is, after the Pis (the loop of entry_of), a Path type
-   or Trunc1 X. */
-static int law_type(Machine *m, uint32_t level, uint32_t trunc, const Value *t) {
-  uint32_t n = level;
-  while (t != NULL && t->kind == VAL_PI)
-    t = closure_apply(m, t, val_var(m, n++));
-  return t != NULL && (t->kind == VAL_PATHP || is_family(t, trunc));
 }
 
 /* Register a checked body, including the closed label cores retained by
    cocell_shape. Both callers obtain BODY from the term checker. */
-static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body) {
+static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *body) {
   Machine *m = c->m;
   DefInfo *info = &m->defs[m->def_count];
-  uint32_t trunc = find_family(m, "Trunc1");
-  int program = d->origin == ORIGIN_PROGRAM;
-  const Core *tc;
-  int law;
-  if (body == NULL || !check_sig(c, d, tv))
+  if (body == NULL)
     return 0;
-  if (has_history(m) && strcmp(d->name, "init") != 0 && !is_family(tv, m->state_family) && !history_ok(c, body, mentions_state(m, c->level, tv)))
-    return 0;
-  /* The law-only rule: the domain marks its law defs; a program def is law-only
-     when its type or its body uses a law-only name. Kit mode sets the flag
-     but does not refuse. */
-  tc = program ? quote_value(m, c->level, tv) : NULL;
-  if (program && tc == NULL)
-    return FAIL(c, "OOM", "out of memory");
-  law = program ? law_uses(m, trunc, syntax_type) || law_uses(m, trunc, tc) || law_uses(m, trunc, body) : d->is_law;
-  if (law && guest(c) && !law_type(m, c->level, trunc, tv))
-    return FAIL(c, "REFUSE_LAW", "%s uses a law-only name (decrypt, observe, an elim, fold or projection of a sealed family) but its type is not a law (a Path or Trunc1 codomain)", d->name);
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;
   info->type = tv;
   info->value = NULL;
-  info->law_only = law;
   m->def_count++;
   return 1;
 }
@@ -4093,67 +3906,7 @@ static int check_def(Checker *c, const Decl *d) {
   const Core *t = check_type(c, d->type, &level);
   const Value *tv = here(c, t);
   const Core *body = check(c, d->body, tv);
-  return check_def_body(c, d, tv, t, body);
-}
-
-/* First order (slice K3a): Nat, Flag, and Option, Prod and List
-   of first-order types, after normalization. */
-static int first_order(const Value *t) {
-  uint32_t i;
-  if (t == NULL || t->kind != VAL_OP)
-    return 0;
-  if (t->op == OP_NAT || t->op == OP_FLAG)
-    return 1;
-  if (t->op != OP_OPTION && t->op != OP_PROD && t->op != OP_LIST)
-    return 0;
-  for (i = 0; i < t->argc; i++) {
-    if (!first_order(t->args[i]))
-      return 0;
-  }
-  return 1;
-}
-
-/* The state form (slice K3a): one `state State` with no parameters, one
-   constructor and first-order fields. A history field is a Nat. */
-static int check_state(Checker *c, const Decl *d) {
-  Machine *m = c->m;
-  CtorInfo *ci;
-  FieldInfo *fields;
-  const Env *env = c->env;
-  uint32_t j;
-  if (m->has_state)
-    return FAIL(c, "REFUSE_STATE", "a program can declare one state only");
-  if (strcmp(d->name, "State") != 0)
-    return FAIL(c, "REFUSE_STATE", "the state type must have the name State, found %s", d->name);
-  if (d->param_count != 0u || d->ctor_count != 1u || d->index != NULL)
-    return FAIL(c, "REFUSE_STATE", "the state must have no parameters or index telescope and one constructor");
-  if (!name_free(c, d->name) || !check_family(c, d))
-    return 0;
-  ci = &m->ctors[m->families[m->family_count - 1u].first_ctor];
-  fields = arena_alloc(m->arena, ((size_t)ci->field_count + 1u) * sizeof *fields);
-  if (fields == NULL)
-    return FAIL(c, "OOM", "out of memory");
-  for (j = 0; j < ci->field_count; j++) {
-    const Value *t = eval_core(m, env, ci->fields[j].type);
-    if (t == NULL)
-      return 0;
-    if (!first_order(t) && !val_is(t, OP_KMAP))
-      return FAIL(c, "REFUSE_STATE", "the state field %s must have a first-order type: Nat, Flag, Option, Prod or List of them, or a Map K V", ci->fields[j].name);
-    if (ci->fields[j].history && t->op != OP_NAT)
-      return FAIL(c, "REFUSE_STATE", "the history field %s must have the type Nat", ci->fields[j].name);
-    /* First-order state types are closed after normalization. Keep that
-       form for lowering, which reads them without a field environment. */
-    fields[j] = ci->fields[j];
-    fields[j].type = quote_value(m, c->level, t);
-    fields[j].dependent = 0;
-    env = env_push(m, env, val_var(m, c->level + j));
-    if (fields[j].type == NULL || env == NULL)
-      return 0;
-  }
-  ci->fields = fields;
-  m->has_state = 1;
-  m->state_family = m->family_count - 1u;
-  return 1;
+  return check_def_body(c, d, tv, body);
 }
 
 /* The fields of a cocell signature (S4, rule R1): the one observation `A`,
@@ -4485,7 +4238,7 @@ static int check_label(Checker *c, const Decl *d, const Field *field, uint64_t k
   e->name = name;
   e->block_count = 1u;
   checker_reset(c, c->decl_index, name);
-  return name_free(c, name) && check_def_body(c, e, val_univ(c->m, k), NULL, body);
+  return name_free(c, name) && check_def_body(c, e, val_univ(c->m, k), body);
 }
 
 /* A cofamily (S4, rule R1): the shape check, then the label types, then
@@ -4528,21 +4281,15 @@ static int check_cofamily(Checker *c, const Decl *d) {
 }
 
 static int check_decl(Checker *c, const Decl *d) {
-  if (d->is_state && guest(c))
-    return kit_refused(c, "the state form");
-  if (d->is_state)
-    return check_state(c, d);
   if (d->kind == DECL_FAMILY && d->origin == ORIGIN_PROGRAM)
     return FAIL(c, "REFUSE_DATA", "a program cannot declare a family (rule R1); only domain/domain.lang can");
   if (d->kind == DECL_COFAMILY && d->origin == ORIGIN_PROGRAM)
     return FAIL(c, "REFUSE_DATA", "a program cannot declare a cofamily (rule R1); only domain/domain.lang can");
-  if (d->is_law && d->origin == ORIGIN_PROGRAM)
-    return FAIL(c, "REFUSE_DATA", "a program cannot declare a law def (the law-only rule); only domain/domain.lang can");
   if (d->kind == DECL_AXIOM)
     return FAIL(c, "REFUSE_AXIOM", "an axiom has no proof (rule R2)");
   if (d->is_rec)
     return FAIL(c, "REFUSE_REC", "def rec is refused (rule R3); use fold or unfold");
-  if (!kernel_sig(c, d) || !name_free(c, d->name))
+  if (!name_free(c, d->name))
     return 0;
   switch (d->kind) {
   case DECL_FAMILY:
@@ -4755,8 +4502,4 @@ static uint32_t find_family(const Machine *m, const char *name) {
       return i;
   }
   return NO_FAMILY;
-}
-
-static int is_family(const Value *t, uint32_t family) {
-  return t != NULL && val_is(t, OP_FAMILY) && t->inst == family;
 }

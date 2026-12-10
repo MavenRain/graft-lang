@@ -1,1 +1,0 @@
-def T : Type 0 := Map Nat Nat

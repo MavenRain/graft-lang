@@ -13,6 +13,8 @@
 
 #define EVAL_DEPTH_LIMIT 2000u
 #define EVAL_FUEL_STEPS 20000000u
+#define VEC_DIMS 768u
+#define VEC_WORDS 192u
 
 /* The core names: type formers, constructors and operations. */
 typedef enum {
@@ -61,12 +63,6 @@ typedef enum {
   OP_NAT_MOD,
   OP_FM_LEN, /* S3: len A r, the op count of a FreeMon trace */
   OP_PROJ,
-  /* Slice K4a0: Map K V, the map value (k0 v0 k1 v1 ... with the keys in
-     order and no zero value), mapGet V m k and mapSet V m k v. */
-  OP_KMAP,
-  OP_KMAP_OF,
-  OP_KMAP_GET,
-  OP_KMAP_SET,
   OP_INTERVAL, /* the sort I: never a type, only the type of an interval term */
   OP_TRANSP,   /* transp L phi a: L a line (a path value in U), phi a face */
   OP_SYSTEM,   /* a system: key0, branch0, key1, branch1, ...; each branch a PLAM */
@@ -91,7 +87,32 @@ typedef enum {
   OP_FITS,        /* fits: the one closed value of each evidence type */
   OP_ADD_FITS_OF, /* addFits a b: some fits, or none when a + b overflows */
   OP_MUL_FITS_OF, /* mulFits a b: some fits, or none when a * b overflows */
-  OP_NAT_MUL      /* natMul a b w: a * b, with w : MulFits a b */
+  OP_NAT_MUL,     /* natMul a b w: a * b, with w : MulFits a b */
+  /* graft S4 (Q-S4-1 (a), Q-S4-2 (a), M3): exact signed 64-bit Real and
+     768 x int16 fixed-point Vec (packed as 192 u64 words), with set squashes. */
+  OP_REAL,
+  OP_REAL_VAL,
+  OP_REAL_ZERO,
+  OP_REAL_OF,
+  OP_REAL_FROM_SIZE,
+  OP_REAL_NEG,
+  OP_REAL_LE,
+  OP_REAL_SQUASH,
+  OP_VEC,
+  OP_VEC_VAL,
+  OP_VEC_ZERO,
+  OP_VEC_FILL,
+  OP_VEC_AXIS,
+  OP_VEC_AT,
+  OP_VEC_SQUASH,
+  /* graft S4 U3: model-free base operations (M1 to M4, Q-S1-5 (a), Q-S4-2 (a)). */
+  OP_SIM,
+  OP_EMBED_NORM,
+  OP_TOP_K,
+  OP_APPLY,
+  OP_CODE_ON,
+  OP_CODE_OFF,
+  OP_REWRITE_ENTRIES
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -252,7 +273,6 @@ typedef struct {
      `Path RES x' y'`. */
   int path;
   uint32_t ends[2];
-  int history;        /* a history field of the state (slice K3a) */
 } FieldInfo;
 
 typedef struct {
@@ -290,8 +310,6 @@ typedef struct {
      block_count. A family outside a block is a block of one. */
   uint32_t block_first;
   uint32_t block_count;
-  /* A sealed family (the law-only rule): a guest elim or fold of it is law-only. */
-  int sealed;
 } FamilyInfo;
 
 typedef struct {
@@ -300,9 +318,6 @@ typedef struct {
   const Core *body;
   const Value *type;
   const Value *value; /* computed when first used */
-  /* A law-only def (the law-only rule): a `law def` of the domain, or a guest def
-     that uses one outside a Trunc1 argument. */
-  int law_only;
 } DefInfo;
 
 /* The checked program and the evaluation state. No global state: every
@@ -322,8 +337,6 @@ typedef struct {
   uint32_t ctor_cap;
   unsigned depth;
   uint64_t fuel;
-  int has_state;          /* the program declares the state (slice K3a) */
-  uint32_t state_family; /* the state family, when has_state is 1 */
   uint32_t fresh; /* the count of fresh levels for the Kan head test */
   /* Each Glue that a true key reduced, newest first. transp at Glue reads
      them to get A, phi and sys at an end. */

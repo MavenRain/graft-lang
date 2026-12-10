@@ -1,0 +1,163 @@
+-- S4 model-free base signature in guest mode (Q-S4-1 (a), Q-S4-2 (a), M1 to M4).
+-- Covers Real, Vec, sim, embed, mu, Codebase, range, top_k, retrieve,
+-- apply (checked candidate + deterministic splice fallback, L2), applyFill (hcomp),
+-- compPath (composition + associativity, L4), and rewrite (M4).
+
+-- Small guest Size constants.
+def sz1 : Size := szS sz0
+def sz2 : Size := szS sz1
+def sz3 : Size := szS sz2
+def sz4 : Size := szS sz3
+def sz5 : Size := szS sz4
+def sz6 : Size := szS sz5
+
+-- Code terms built from codeLeaf, codeAtom and codeNode.
+def a0 : Code := codeAtom sz0
+def a1 : Code := codeAtom sz1
+def a2 : Code := codeAtom sz2
+def a3 : Code := codeAtom sz3
+def a4 : Code := codeAtom sz4
+def a5 : Code := codeAtom sz5
+
+def seqLeft : Code := codeNode (codeNode a0 a1) a2
+def seqRight : Code := codeNode a0 (codeNode a1 a2)
+def seqSwap : Code := codeNode a0 (codeNode a2 a1)
+def seqAlt : Code := codeNode a3 a4
+def seqAssocPath : Path Code seqLeft seqRight := fun (i : I) => codeAssoc a0 a1 a2 i
+def seqAssocBack : Path Code seqRight seqLeft := fun (i : I) => seqAssocPath @ ~i
+
+-- Real and Vec arithmetic in guest mode (no float, total).
+def r2 : Real := realFromSize sz2
+def r3 : Real := realFromSize sz3
+def rNeg3 : Real := realNeg r3
+def vAxis0 : Vec := vecAxis sz0 r2
+def vAxis0b : Vec := vecAxis sz0 r3
+def vAxis1 : Vec := vecAxis sz1 r3
+def axisDot : Real := sim vAxis0 vAxis0b
+def axisOrth : Real := sim vAxis0 vAxis1
+def axisNegDot : Real := sim vAxis0 (vecAxis sz0 rNeg3)
+-- Export must preserve normalized values in proof types, including dense
+-- vectors and scores that exceed the small Size literal range.
+def largeScore : Real := sim (vecFill r2) (vecFill r3)
+def largeScoreRoundtrip : Path Real largeScore largeScore := refl
+def denseVecRoundtrip : Path Vec vAxis0 vAxis0 := refl
+def embeddedVecRoundtrip : Path Vec (embed seqLeft) (embed seqLeft) := refl
+def axisDotEq : Path Real axisDot (realFromSize sz6) := refl
+def axisOrthEq : Path Real axisOrth realZero := refl
+def axisNegDotEq : Path Real axisNegDot (realNeg (realFromSize sz6)) := refl
+def vecZeroFillEq : Path Vec vecZero (vecFill realZero) := refl
+def vecAt0Eq : Path Real (vecAt sz0 vAxis0) r2 := refl
+def vecAt1Eq : Path Real (vecAt sz1 vAxis0) realZero := refl
+def realLeNegZero : Path (Sum Unit Unit) (realLe rNeg3 realZero) (inl unit) := refl
+def realLePosNeg : Path (Sum Unit Unit) (realLe r3 rNeg3) (inr unit) := refl
+
+-- Set proofs realIsSet and vecIsSet (Q-S4-2 (a)).
+def realSetSquare : Path (Path Real r2 r2) refl refl := realIsSet r2 r2 refl refl
+def vecSetSquare : Path (Path Vec vecZero vecZero) refl refl := vecIsSet vecZero vecZero refl refl
+
+-- Meaning and mu: assoc-invariant by refl (Q-S1-1 (a), Q-S4-2 (a)).
+def muAssocRefl : (x : Code) -> (y : Code) -> (z : Code) ->
+  Path Meaning (mu (codeNode (codeNode x y) z)) (mu (codeNode x (codeNode y z))) :=
+  fun (x : Code) (y : Code) (z : Code) => refl
+def muLeftRightEq : Path Meaning (mu seqLeft) (mu seqRight) := refl
+def muNormRound : Path CodeNorm (meaningNorm (mu seqLeft)) (codeNorm seqRight) := refl
+
+-- embed: L1 path preservation and assoc invariance by refl (M1, Q-S4-2 (a)).
+def embedAssocRefl : (x : Code) -> (y : Code) -> (z : Code) ->
+  Path Vec (embed (codeNode (codeNode x y) z)) (embed (codeNode x (codeNode y z))) :=
+  fun (x : Code) (y : Code) (z : Code) => refl
+def embedPreservesPath : (c1 : Code) -> (c2 : Code) -> Path Code c1 c2 -> Path Vec (embed c1) (embed c2) :=
+  fun (c1 : Code) (c2 : Code) (p : Path Code c1 c2) => fun (i : I) => embed (p @ i)
+def embedAssocSimEq : Path (Sum Unit Unit)
+  (realLe (sim (embed seqLeft) (embed seqRight)) (sim (embed seqRight) (embed seqRight))) (inl unit) := refl
+def embedAssocSimEq2 : Path (Sum Unit Unit)
+  (realLe (sim (embed seqRight) (embed seqRight)) (sim (embed seqLeft) (embed seqRight))) (inl unit) := refl
+def embedSelfGt : Sum Unit Unit :=
+  realLe (sim (embed seqLeft) (embed seqAlt)) (sim (embed seqLeft) (embed seqLeft))
+def embedSelfGtEq : Path (Sum Unit Unit) embedSelfGt (inl unit) := refl
+
+-- Codebase, range, top_k and retrieve (Q-S1-5 (a), Q-S4-1 (a), M3).
+def sampleCb : Codebase := cbAdd seqAlt (cbAdd seqSwap (cbAdd seqRight cbEmpty))
+def sampleRange : FreeMon Code := range sampleCb
+def top2 : TopK sz2 := retrieve sz2 seqLeft sampleCb
+def top2Len : Size := topKLen sz2 top2
+def top2LenEq : Path Size top2Len sz2 := refl
+def top0 : TopK sz0 := retrieve sz0 seqLeft sampleCb
+def top0Len : Size := topKLen sz0 top0
+def top0LenEq : Path Size top0Len sz0 := refl
+-- Self-similarity puts seqRight (assoc-equivalent to query seqLeft) first.
+def top1 : TopK sz1 := retrieve sz1 seqLeft sampleCb
+def top1Items : FreeMon Code := topKItems sz1 top1
+def top1FirstEq : Path (FreeMon Code) top1Items (fmCons Code seqRight (fmUnit Code)) := refl
+
+-- Deterministic SHA-256 hash tie-break (M3): equal scores break by hash order,
+-- independent of input order in FreeMon Code.
+def tieInputAB : FreeMon Code := fmCons Code a0 (fmCons Code a1 (fmUnit Code))
+def tieInputBA : FreeMon Code := fmCons Code a1 (fmCons Code a0 (fmUnit Code))
+def tieAB : TopK sz2 := top_k sz2 (fun (_ : Code) => realZero) tieInputAB
+def tieBA : TopK sz2 := top_k sz2 (fun (_ : Code) => realZero) tieInputBA
+def tieBreakEq : Path (TopK sz2) tieAB tieBA := refl
+
+-- apply: M2 checked candidate + deterministic splice fallback + L2 boundary equations.
+def editPhi : Addr := addrAt sz1
+def editOrig : Code := seqRight
+def editSnip : Code := a3
+def applySplice : Code := apply editPhi editOrig editSnip none
+def goodGrouped : Code := codeNode (codeNode a0 a3) a2
+def badCandOff : Code := codeNode a5 (codeNode a3 a2)
+def badCandOn : Code := codeNode a0 (codeNode a4 a2)
+def applyGoodGrouped : Code := apply editPhi editOrig editSnip (some goodGrouped)
+def applyFallbackOff : Code := apply editPhi editOrig editSnip (some badCandOff)
+def applyFallbackOn : Code := apply editPhi editOrig editSnip (some badCandOn)
+
+-- Good candidate (even re-associated) passes both L2 boundary checks and is kept.
+def applyGoodKept : Path Code applyGoodGrouped goodGrouped := refl
+-- Bad candidates fall back cleanly to the deterministic splice filler.
+def applyBadOffFallback : Path Code applyFallbackOff applySplice := refl
+def applyBadOnFallback : Path Code applyFallbackOn applySplice := refl
+-- L2 equation 1 (on phi = snippet) holds for splice, good candidate and both fallbacks.
+def l2OnSplice : Path CodeNorm (codeOn editPhi editSnip applySplice) (codeNorm editSnip) := refl
+def l2OnGood : Path CodeNorm (codeOn editPhi editSnip applyGoodGrouped) (codeNorm editSnip) := refl
+def l2OnFallbackOff : Path CodeNorm (codeOn editPhi editSnip applyFallbackOff) (codeNorm editSnip) := refl
+def l2OnFallbackOn : Path CodeNorm (codeOn editPhi editSnip applyFallbackOn) (codeNorm editSnip) := refl
+-- L2 equation 2 (off phi = original) holds for splice, good candidate and both fallbacks.
+def l2OffSplice : Path CodeNorm (codeOff editPhi editSnip applySplice) (codeOff editPhi codeLeaf editOrig) := refl
+def l2OffGood : Path CodeNorm (codeOff editPhi editSnip applyGoodGrouped) (codeOff editPhi codeLeaf editOrig) := refl
+def l2OffFallbackOff : Path CodeNorm (codeOff editPhi editSnip applyFallbackOff) (codeOff editPhi codeLeaf editOrig) := refl
+def l2OffFallbackOn : Path CodeNorm (codeOff editPhi editSnip applyFallbackOn) (codeOff editPhi codeLeaf editOrig) := refl
+-- Whole-term addrRoot apply: good kept, bad falls back to splice.
+def rootGood : Code := apply addrRoot editOrig seqLeft (some seqRight)
+def rootGoodKept : Path Code rootGood seqRight := refl
+def rootBad : Code := apply addrRoot editOrig seqLeft (some seqAlt)
+def rootBadFallback : Path Code rootBad seqRight := refl
+def rootL2On : Path CodeNorm (codeOn addrRoot seqLeft rootBad) (codeNorm seqLeft) := refl
+def rootL2Off : Path CodeNorm (codeOff addrRoot seqLeft rootBad) (codeOff addrRoot codeLeaf editOrig) := refl
+
+-- Cubical hcomp filler applyFill (M2): endpoints equal orig at i0 and filled at i1.
+def filledPath : Path Code seqLeft seqRight := applyFill seqLeft seqRight seqAssocPath
+def filledAt0 : Path Code (filledPath @ i0) seqLeft := refl
+def filledAt1 : Path Code (filledPath @ i1) seqRight := refl
+
+-- compPath composition and associativity witness (L4).
+def composedRound : Path Code seqLeft seqLeft := compPath seqLeft seqRight seqLeft seqAssocPath seqAssocBack
+def composedTripleL : Path Code seqLeft seqRight := compPath seqLeft seqLeft seqRight composedRound seqAssocPath
+def composedTripleR : Path Code seqLeft seqRight := compPath seqLeft seqRight seqRight seqAssocPath (compPath seqRight seqLeft seqRight seqAssocBack seqAssocPath)
+def composedAssoc : Path (Path Code seqLeft seqRight) composedTripleL composedTripleR :=
+  compPathAssoc seqLeft seqRight seqLeft seqRight seqAssocPath seqAssocBack seqAssocPath
+
+-- Pure model-free rewrite step (M4, M5): retrieves top-1 match (seqRight) and applies editSnip at editPhi.
+def rewrittenCb : Codebase :=
+  rewrite sz1 seqLeft editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) sampleCb
+def rewriteRange : FreeMon Code := range rewrittenCb
+def rewriteRangeEq : Path (FreeMon Code) rewriteRange
+  (fmCons Code seqAlt (fmCons Code seqSwap (fmCons Code applySplice (fmUnit Code)))) := refl
+-- A zero-limit rewrite leaves every entry intact.
+def zeroRewrite : Codebase :=
+  rewrite sz0 seqLeft editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) sampleCb
+def zeroRewriteEq : Path (FreeMon Code) (range zeroRewrite) sampleRange := refl
+-- Selection preserves multiplicity: top-1 changes only one duplicate entry.
+def duplicateCb : Codebase := cbAdd a0 (cbAdd a0 cbEmpty)
+def duplicateRewrite : Codebase :=
+  rewrite sz1 a0 addrRoot (fun (_ : Code) => a1) (fun (_ : Code) => none) duplicateCb
+def duplicateRewriteEq : Path (FreeMon Code) (range duplicateRewrite)
+  (fmCons Code a1 (fmCons Code a0 (fmUnit Code))) := refl

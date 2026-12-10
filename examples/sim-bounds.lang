@@ -1,0 +1,26 @@
+-- Exact 64-bit integer sim bounds and clamping without float (M3, Q-S4-1 (a), kit mode).
+def vMaxPos : Vec := vecFill (realOf 32767)
+def vMinNeg : Vec := vecFill (realNeg (realOf 32768))
+def vClampPos : Vec := vecFill (realOf 999999)
+def vClampNeg : Vec := vecFill (realNeg (realOf 999999))
+
+-- Exact M3 dot-product bounds: |sim| <= 768 * 2^30 = 824633720832 < 2^40.
+def simMaxPos : Real := sim vMinNeg vMinNeg
+def simMax32767 : Real := sim vMaxPos vMaxPos
+def simMaxNeg : Real := sim vMaxPos vMinNeg
+def simZero : Real := sim vMaxPos vecZero
+
+def boundMaxPos : Path Real simMaxPos (realOf 824633720832) := refl
+def boundMax32767 : Path Real simMax32767 (realOf 824583389952) := refl
+def boundMaxNeg : Path Real simMaxNeg (realNeg (realOf 824608555008)) := refl
+def boundZero : Path Real simZero realZero := refl
+
+-- Out-of-range int16 inputs clamp cleanly (total, no trap).
+def clampPosEq : Path Vec vClampPos vMaxPos := refl
+def clampNegEq : Path Vec vClampNeg vMinNeg := refl
+def clampPosAt : Real := vecAt sz0 vClampPos
+def clampNegAt : Real := vecAt sz0 vClampNeg
+def negLePos : Sum Unit Unit := realLe simMaxNeg simMaxPos
+def posLeNeg : Sum Unit Unit := realLe simMaxPos simMaxNeg
+def negLePosEq : Path (Sum Unit Unit) negLePos (inl unit) := refl
+def posLeNegEq : Path (Sum Unit Unit) posLeNeg (inr unit) := refl

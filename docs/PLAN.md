@@ -103,6 +103,20 @@ The USER ruled these on 2026-12-09 (S3 STEP 1, one dialog).
   `id`, `repointed`, `new_hashes`, `root_hash` and `counts`. Each open sets
   `PRAGMA foreign_keys = ON` and a `1000 ms` busy timeout, and checks
   `PRAGMA user_version = 1`.
+- Q-S4-1 (a). `Real` is the exact signed 64-bit integer score type (M3).
+  `sim` is the exact `i64` dot product of two `Vec` values, with the bound
+  `768 * 2^30` and no float. `Vec` is 768 signed 16-bit fixed-point
+  components. `Name` stays only if an operation of section 7 uses it.
+  `top_k` has the static `k` bound of Q-S1-5 (a) in its type. `range` has
+  the type `Codebase -> FreeMon Code`, because guest mode refuses the kit
+  `List` with `REFUSE_CELL`. `Code`, `Codebase`, `Meaning` and `mu` follow
+  Q-S1-1 (a) and M1 to M4. S4 also prunes the unused pontoon checks that
+  Q-S2-6 (a) kept (`REFUSE_SIG`, `REFUSE_STATE`, `REFUSE_HISTORY_WRITE`,
+  `REFUSE_LAW`, `REFUSE_MAP`) and their pontoon-only domain and test files.
+- Q-S4-2 (a). `Vec` and `Real` get total builtin set proofs (`vecIsSet`,
+  `realIsSet`: finite data with decidable equality). `embed`, `mu` and
+  `top_k` are folds over `Code` into those sets. The M1 stored-vector key
+  is an assoc-normal-form hash, so the `codeAssoc` case is `refl`.
 
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
@@ -292,20 +306,20 @@ The USER confirmed each reading below on 2026-12-08 (Q-S1-3 (a)).
   fault injection). A transport failure is a typed value: M2 falls back to
   the splice filler, and M1 refuses the transaction with a diagnostic.
 
-## 7. The base signature (R3, draft)
+## 7. The base signature (R3, ruled)
 
-Draft. Q-S1-1, Q-S1-2, Q-S1-4 and Q-S1-5 are ruled (section 1). Q-S4-1 in
-section 11 rules the other names in S4. A type or operation stays only if
+Ruled in S1 (`Q-S1-1`, `Q-S1-2`, `Q-S1-4`, `Q-S1-5`), S2 (`Q-S2-3`) and S4
+(`Q-S4-1 (a)`, `Q-S4-2 (a)`). A type or operation stays only if
 `design/DESIGN.md` section 2 needs it. `List` and `Nat` come from R2, not
-from this table.
+from this table. `Name` is dropped from guest base types under `Q-S4-1 (a)`.
 
-| Group | Names | Notes (draft) |
+| Group | Names | Notes (ruled) |
 |---|---|---|
-| Base types | `Code`, `Codebase`, `Meaning`, `Vec`, `Real`, `Name` | `Code` and `Meaning` scope ruled in Q-S1-1; `Vec` and `Real` are fixed-point (M3) |
-| Cubical types | `I`, `Path`, `PathP` (plus face terms and systems) | Interval `I` (`i0`, `i1`), paths and dependent paths (`Q-S2-3 (a)`). No separate `F` or `Partial` surface name in S2: faces are `I` terms built with `~`, `/\`, `\/` (`phi` AST-address carrier `Addr` ruled in Q-S1-2), and partial elements are systems `[k -> t]` inside `hcomp` and `Glue` |
-| Semantics and retrieval | `mu`, `embed`, `sim`, `top_k`, `range`, `retrieve` | Stored `embed` (M1), exact integer `sim` (M3), static `k` bound (Q-S1-5) |
-| Cubical composition | `hcomp`, `transp`, `Glue` (S2); `apply`, `compPath` (S4) | S2 provides `hcomp`, `transp`, `Glue` (`glue`, `unglue`), internal `hfill` in `eval.c`, and domain defs `symm`, `trans` and `transport`; S4 adds `apply` (checked filler over `hcomp` with splice fallback, M2) and `compPath` |
-| Transaction | `rewrite` | One atomic codebase transaction (M4) |
+| Base types | `Code`, `Codebase`, `Meaning`, `Vec`, `Real` (`TopK`, `CodeTok`, `CodeNorm` support) | `Code` and `Meaning` scope ruled in `Q-S1-1 (a)`; `Vec` is 768 x `int16` fixed point and `Real` is the exact signed `i64` score (M3, `Q-S4-1 (a)`); `vecIsSet` and `realIsSet` are total builtin set proofs (`Q-S4-2 (a)`); `Name` dropped (`Q-S4-1 (a)`) |
+| Cubical types | `I`, `Path`, `PathP` (plus face terms and systems) | Interval `I` (`i0`, `i1`), paths and dependent paths (`Q-S2-3 (a)`). Faces are `I` terms built with `~`, `/\`, `\/` (`phi` AST-address carrier `Addr` / `addrAt` ruled in `Q-S1-2 (a)`), and partial elements are systems `[k -> t]` inside `hcomp` and `Glue` |
+| Semantics and retrieval | `mu`, `embed`, `sim`, `top_k`, `range`, `retrieve` | `mu` and `embed` fold `Code` via `codeNorm` (`codeAssoc` case `refl`, `Q-S4-2 (a)`), deterministic SHA-256 M1 stub in S4 / stored CodeRankEmbed in S5, exact integer `sim` (bound `768 * 2^30`, no float, M3), `top_k : (k : Size) -> (Code -> Real) -> FreeMon Code -> TopK k` with hash tie-break (`Q-S1-5 (a)`, M3), `range : Codebase -> FreeMon Code` (`Q-S4-1 (a)`) |
+| Cubical composition | `hcomp`, `transp`, `Glue` (S2); `apply`, `applyFill`, `compPath`, `compPathAssoc` (S4) | S2 provides `hcomp`, `transp`, `Glue` (`glue`, `unglue`), internal `hfill`, `symm`, `trans`, `transport`; S4 adds `apply` (checked candidate + deterministic splice fallback, boundary observers `codeOn`/`codeOff`, M2), `applyFill` (`hcomp` filler) and `compPath`/`compPathAssoc` |
+| Transaction | `rewrite` | Pure model-free rewrite step in S4; atomic codebase transaction with models in S5/S6 (M4, M5) |
 
 Laws (draft, checked in S6):
 
@@ -480,13 +494,26 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   (section 3). The schema detail: column types, `WITHOUT ROWID`,
   the `txlog` columns and the `vectors` key. (a) The schema of
   `probe/sqlite-probe.c` as S1 leaves it. (b) Revise the schema in S3.
-- Q-S4-1 (section 7). The other base names. `design/DESIGN.md` gives no
+- Q-S4-1. RULED 2026-12-09 (USER): (a), with `range : Codebase -> FreeMon
+  Code` (section 1); prune the pontoon checks in S4.
+  (section 7). The other base names. `design/DESIGN.md` gives no
   signature for `top_k` and `range`, gives the reals as the codomain of
   `sim`, and has no `Name` type. (a) `Real` is the name of the exact
   integer score type of M3. `Name` stays only if an operation of section 7
   uses it. `top_k` has the static `k` of Q-S1-5 in its type. `range` has
   the type `Codebase -> List Code`. (b) Keep the six base types as
   written.
+- Q-S4-2. RULED 2026-12-09 (USER): (a).
+  (section 7, law L1 on the HIT `Code`). `Code` is a HIT with `codeAssoc`
+  and `codeSquash`, so `embed`, `mu` and `top_k` out of `Code` must agree
+  on both ends of `codeAssoc` and target a set. (a) `Vec` and `Real` get
+  total builtin set proofs (`vecIsSet`, `realIsSet`: finite data with
+  decidable equality); `embed`, `mu` and `top_k` are folds over `Code`
+  into those sets; the M1 stored-vector key is an assoc-normal-form hash,
+  so the `codeAssoc` case is `refl`. (b) `embed`, `mu` and `top_k` take a
+  store definition hash (`Hash`), not `Code`; `Code -> Hash` happens only
+  in the store (`add`). (c) Builtins on `Code` that do not reduce on path
+  constructors, deferring L1 to S6.
 - Q-S5-1 (section 5). Byte-exact prompt templates. S1 read the model cards
   through a summary tool. (a) S5 stores each prompt template as a file in
   the repository, and the USER confirms the text against the card. (b) The

@@ -93,8 +93,8 @@ typedef struct {
 
 /* Keywords, reserved names, time words (check.c:424) and interval builtins. */
 static const char *const EX_WORDS[] = {
-  "def", "rec", "fun", "family", "axiom", "Type", "Sigma", "state", "and", "cofamily",
-  "sealed", "law", "Bool", "Text", "Prop", "SProp", "now", "block", "timestamp", "time",
+  "def", "rec", "fun", "family", "axiom", "Type", "Sigma", "and", "cofamily",
+  "Bool", "Text", "Prop", "SProp", "now", "block", "timestamp", "time",
   "clock", "epoch", "I", "i0", "i1", "Path", "PathP"
 };
 
@@ -103,15 +103,17 @@ static const char *const EX_WORDS[] = {
 static const char *const EX_PLAIN_OK[] = {
   "Sum", "Unit", "Prod", "Option", "I", "unit", "either", "inl", "inr", "pair",
   "first", "second", "some", "none", "option", "len", "witness", "payload",
-  "pack", "transp"
+  "pack", "transp", "Real", "realZero", "realFromSize", "realNeg", "realLe",
+  "realSquash", "Vec", "vecZero", "vecFill", "vecAxis", "vecAt", "vecSquash",
+  "sim", "embedNorm", "top_k", "apply", "codeOn", "codeOff", "rewriteEntries",
+  "realBits", "vecBits"
 };
 
-/* Kit-only PLAIN ops whose Core args match their surface args (mapOf, mapGet,
-   mapSet are handled in ex_op_print). */
+/* Kit-only PLAIN ops whose Core args match their surface args. */
 static const char *const EX_KIT_PLAIN_OK[] = {
   "Nat", "Flag", "List", "Fin", "finAdd", "finNeg", "flagYes", "flagNo",
   "nil", "cons", "unfold", "natAdd", "natMul", "AddFits", "MulFits", "fits",
-  "addFits", "mulFits", "natSub", "natEq", "natLe", "flagIf", "Map",
+  "addFits", "mulFits", "natSub", "natEq", "natLe", "flagIf", "realOf",
   "natDiv", "natMod", "NonZero", "nonZero", "nonZeroValue"
 };
 
@@ -644,6 +646,9 @@ static int ex_plam(ExPrinter *p, const ExNode *n, int checked) {
   const char *name;
   int ok;
   if (n->a != NULL) return ex_refuse(p, "Path lambda with a binder type");
+  if (checked && n->b != NULL && n->b->tag == EX_OP && n->b->sub == EX_OP_PLAIN
+      && (ex_same(n->b->name, "realVal") || ex_same(n->b->name, "vecVal")))
+    return ex_text(p, "refl");
   name = ex_fresh(p);
   if (name == NULL) return ex_refuse(p, "no memory");
   ok = ex_text(p, "fun (") && ex_text(p, name) && ex_text(p, " : I) => ") && ex_push(p, name);
@@ -808,7 +813,7 @@ static int ex_fold_print(ExPrinter *p, const ExNode *n, int checked) {
     const FamilyInfo *f = ex_family_named(p->m, n->name);
     uint32_t i;
     int ok;
-    if (f == NULL || f->sealed) return ex_refuse_op(p, "fold of family", n->name);
+    if (f == NULL) return ex_refuse_op(p, "fold of family", n->name);
     if (f->block_count <= 1u) {
       const CtorInfo *c0;
       if (n->argc != f->ctor_count + 2u || f->ctor_count == 0u)
@@ -845,7 +850,7 @@ static int ex_plain_check_only(const char *name) {
 
 static int ex_plain_arg_checked(const char *name, uint32_t i, int checked) {
   if (ex_same(name, "Sum") || ex_same(name, "Prod") || ex_same(name, "Option")
-      || ex_same(name, "List") || ex_same(name, "NonZero") || ex_same(name, "Map"))
+      || ex_same(name, "List") || ex_same(name, "NonZero"))
     return 0;
   if (ex_same(name, "first") || ex_same(name, "second")
       || ex_same(name, "witness") || ex_same(name, "payload"))
@@ -868,6 +873,40 @@ static int ex_plain_arg_checked(const char *name, uint32_t i, int checked) {
   return 1;
 }
 
+static int ex_print_size_lit(ExPrinter *p, uint64_t n) {
+  uint64_t i;
+  if (n == 0u) return ex_text(p, "sz0");
+  if (n > 64u) return 0;
+  for (i = 0; i < n; i++)
+    if (!ex_text(p, "(szS ")) return 0;
+  if (!ex_text(p, "sz0")) return 0;
+  for (i = 0; i < n; i++)
+    if (!ex_text(p, ")")) return 0;
+  return 1;
+}
+
+static int ex_print_real_lit(ExPrinter *p, int64_t val) {
+  char num[48];
+  uint64_t mag;
+  if (val == 0) return ex_text(p, "realZero");
+  if (val == INT64_MIN || (p->mode != CHECK_KIT && (val > 64 || val < -64))) {
+    snprintf(num, sizeof num, "realBits %llu", (unsigned long long)(uint64_t)val);
+    return ex_text(p, num);
+  }
+  mag = val > 0 ? (uint64_t)val : 0u - (uint64_t)val;
+  if (p->mode == CHECK_KIT) {
+    if (val > 0) {
+      snprintf(num, sizeof num, "realOf %llu", (unsigned long long)mag);
+      return ex_text(p, num);
+    }
+    snprintf(num, sizeof num, "realNeg (realOf %llu)", (unsigned long long)mag);
+    return ex_text(p, num);
+  }
+  if (val > 0)
+    return ex_text(p, "realFromSize ") && ex_print_size_lit(p, mag);
+  return ex_text(p, "realNeg (realFromSize ") && ex_print_size_lit(p, mag) && ex_text(p, ")");
+}
+
 static int ex_op_print(ExPrinter *p, const ExNode *n, int checked) {
   uint32_t i;
   int ok;
@@ -876,6 +915,11 @@ static int ex_op_print(ExPrinter *p, const ExNode *n, int checked) {
   switch (n->sub) {
     case EX_OP_FAMILY:
     case EX_OP_CTOR:
+      if (n->sub == EX_OP_CTOR && p->mode != CHECK_KIT && ex_same(n->name, "addrStep")
+          && n->argc == 2u && n->args[0] != NULL && n->args[0]->tag == EX_NAT && n->args[0]->num <= 64u) {
+        return ex_text(p, "addrStep (sizeToNat ") && ex_print_size_lit(p, n->args[0]->num)
+            && ex_text(p, ") ") && ex_print(p, n->args[1], EX_LV_ATOM, 1);
+      }
       ok = ex_text(p, n->name);
       for (i = 0; ok && i < n->argc; i++)
         ok = ex_text(p, " ") && ex_print(p, n->args[i], EX_LV_ATOM, 1);
@@ -957,19 +1001,38 @@ static int ex_op_print(ExPrinter *p, const ExNode *n, int checked) {
       }
       if (ex_same(n->name, "unglue") && n->argc == 4u)
         return ex_text(p, "unglue ") && ex_print(p, n->args[3], EX_LV_ATOM, 0);
-      if (p->mode == CHECK_KIT && ex_same(n->name, "mapOf") && n->argc == 0u) {
-        if (!checked) return ex_refuse_op(p, "op without type hint", "mapEmpty");
-        return ex_text(p, "mapEmpty");
+      if (ex_same(n->name, "realVal") && n->argc == 1u && n->args[0] != NULL && n->args[0]->tag == EX_NAT)
+        return ex_print_real_lit(p, (int64_t)n->args[0]->num);
+      if (ex_same(n->name, "vecVal") && n->argc == 192u) {
+        uint32_t w;
+        int16_t first = 0;
+        int uniform = 1;
+        for (w = 0; w < 192u; w++) {
+          uint64_t packed;
+          uint32_t k;
+          if (n->args[w] == NULL || n->args[w]->tag != EX_NAT)
+            return ex_refuse_op(p, "vecVal", n->name);
+          packed = n->args[w]->num;
+          for (k = 0; k < 4u; k++) {
+            uint16_t u = (uint16_t)((packed >> (k * 16u)) & 0xffffu);
+            int32_t s = u >= 32768u ? (int32_t)u - 65536 : (int32_t)u;
+            int16_t c = (int16_t)s;
+            if (w == 0u && k == 0u) first = c;
+            else if (c != first) uniform = 0;
+          }
+        }
+        if (!uniform) {
+          char word[17];
+          if (!ex_text(p, "vecBits v")) return 0;
+          for (w = 0; w < 192u; w++) {
+            snprintf(word, sizeof word, "%016llx", (unsigned long long)n->args[w]->num);
+            if (!ex_text(p, word)) return 0;
+          }
+          return 1;
+        }
+        if (first == 0) return ex_text(p, "vecZero");
+        return ex_text(p, "vecFill (") && ex_print_real_lit(p, (int64_t)first) && ex_text(p, ")");
       }
-      if (p->mode == CHECK_KIT && ex_same(n->name, "mapGet") && n->argc == 3u)
-        return ex_text(p, "mapGet ")
-            && ex_print(p, n->args[1], EX_LV_ATOM, 0) && ex_text(p, " ")
-            && ex_print(p, n->args[2], EX_LV_ATOM, 1);
-      if (p->mode == CHECK_KIT && ex_same(n->name, "mapSet") && n->argc == 4u)
-        return ex_text(p, "mapSet ")
-            && ex_print(p, n->args[1], EX_LV_ATOM, checked) && ex_text(p, " ")
-            && ex_print(p, n->args[2], EX_LV_ATOM, 1) && ex_text(p, " ")
-            && ex_print(p, n->args[3], EX_LV_ATOM, 1);
       if (!ex_plain_ok(p->mode, n->name))
         return ex_refuse_op(p, "op", n->name);
       if (!checked && ex_plain_check_only(n->name))

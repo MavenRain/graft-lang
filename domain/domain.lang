@@ -285,6 +285,7 @@ family Addr := addrRoot | addrStep (stepIndex : Nat) (stepRest : Addr)
 def AddrRegion : Type 0 := Bag Addr
 -- Code cell with one registered refactoring equivalence (Q-S1-4 (a)) and set squash.
 family Code := codeLeaf
+  | codeAtom (atomId : Size)
   | codeNode (nodeLeft : Code) (nodeRight : Code)
   | codeAssoc (codeA : Code) (codeB : Code) (codeC : Code) (i : I)
     [ ~i -> codeNode (codeNode codeA codeB) codeC,
@@ -293,6 +294,123 @@ family Code := codeLeaf
       (codeLeft : Path Code codeFrom codeTo)
       (codeRight : Path Code codeFrom codeTo) (i : I) (j : I)
     [ ~i -> codeLeft @ j, i -> codeRight @ j, ~j -> codeFrom, j -> codeTo ]
+def codeIsSet : isSet Code :=
+  fun (x : Code) (y : Code) (p : Path Code x y) (q : Path Code x y) =>
+    fun (i : I) => fun (j : I) => codeSquash x y p q i j
+-- Total builtin set proofs for Real and Vec (Q-S4-2 (a)).
+def realIsSet : isSet Real :=
+  fun (x : Real) (y : Real) (p : Path Real x y) (q : Path Real x y) =>
+    fun (i : I) => fun (j : I) => realSquash x y p q i j
+def vecIsSet : isSet Vec :=
+  fun (x : Vec) (y : Vec) (p : Path Vec x y) (q : Path Vec x y) =>
+    fun (i : I) => fun (j : I) => vecSquash x y p q i j
+-- Canonical assoc-normal-form tokens for Code (Q-S4-2 (a)): codeNorm is a
+-- Cayley fold over Code whose codeAssoc case is refl.
+family CodeTok := tokLeaf | tokAtom (tokAtomId : Size)
+family CodeNorm := normNil
+  | normCons (normHead : CodeTok) (normTail : CodeNorm)
+  | normSquash (normFrom : CodeNorm) (normTo : CodeNorm)
+      (normLeft : Path CodeNorm normFrom normTo)
+      (normRight : Path CodeNorm normFrom normTo) (i : I) (j : I)
+    [ ~i -> normLeft @ j, i -> normRight @ j, ~j -> normFrom, j -> normTo ]
+def codeNormIsSet : isSet CodeNorm :=
+  fun (x : CodeNorm) (y : CodeNorm) (p : Path CodeNorm x y) (q : Path CodeNorm x y) =>
+    fun (i : I) => fun (j : I) => normSquash x y p q i j
+def codeNormEndoIsSet : isSet (CodeNorm -> CodeNorm) :=
+  fun (f : CodeNorm -> CodeNorm) (g : CodeNorm -> CodeNorm)
+      (p : Path (CodeNorm -> CodeNorm) f g) (q : Path (CodeNorm -> CodeNorm) f g) =>
+    fun (i : I) => fun (j : I) => fun (xs : CodeNorm) =>
+      (codeNormIsSet (f xs) (g xs) (fun (k : I) => (p @ k) xs) (fun (k : I) => (q @ k) xs) @ i) @ j
+def prodIsSet : (A : Type 0) -> (B : Type 0) -> isSet A -> isSet B -> isSet (Prod A B) :=
+  fun (A : Type 0) (B : Type 0) (sa : isSet A) (sb : isSet B)
+      (x : Prod A B) (y : Prod A B) (p : Path (Prod A B) x y) (q : Path (Prod A B) x y) =>
+    fun (i : I) => fun (j : I) =>
+      pair
+        ((sa (first x) (first y) (fun (k : I) => first (p @ k)) (fun (k : I) => first (q @ k)) @ i) @ j)
+        ((sb (second x) (second y) (fun (k : I) => second (p @ k)) (fun (k : I) => second (q @ k)) @ i) @ j)
+def codeNormBox : Code -> Prod (CodeNorm -> CodeNorm) CodeNorm :=
+  fun (c : Code) =>
+    elim (fun (_ : Code) => Prod (CodeNorm -> CodeNorm) CodeNorm)
+      (pair (fun (xs : CodeNorm) => normCons tokLeaf xs) normNil)
+      (fun (id : Size) => pair (fun (xs : CodeNorm) => normCons (tokAtom id) xs) normNil)
+      (fun (l : Code) (ihL : Prod (CodeNorm -> CodeNorm) CodeNorm)
+           (r : Code) (ihR : Prod (CodeNorm -> CodeNorm) CodeNorm) =>
+        pair (fun (xs : CodeNorm) => first ihL (first ihR xs)) normNil)
+      (fun (a : Code) (ihA : Prod (CodeNorm -> CodeNorm) CodeNorm)
+           (b : Code) (ihB : Prod (CodeNorm -> CodeNorm) CodeNorm)
+           (d : Code) (ihD : Prod (CodeNorm -> CodeNorm) CodeNorm) => refl)
+      (fun (x : Code) (ihx : Prod (CodeNorm -> CodeNorm) CodeNorm)
+           (y : Code) (ihy : Prod (CodeNorm -> CodeNorm) CodeNorm)
+           (p : Path Code x y) (ihp : Path (Prod (CodeNorm -> CodeNorm) CodeNorm) ihx ihy)
+           (q : Path Code x y) (ihq : Path (Prod (CodeNorm -> CodeNorm) CodeNorm) ihx ihy) =>
+        prodIsSet (CodeNorm -> CodeNorm) CodeNorm codeNormEndoIsSet codeNormIsSet ihx ihy ihp ihq)
+      c
+def codeNorm : Code -> CodeNorm :=
+  fun (c : Code) => first (codeNormBox c) normNil
+-- Semantic denotation type (Q-S1-1 (a), Q-S4-2 (a)).
+family Meaning := makeMeaning (meaningBody : CodeNorm)
+  | meaningSquash (mFrom : Meaning) (mTo : Meaning)
+      (mLeft : Path Meaning mFrom mTo) (mRight : Path Meaning mFrom mTo) (i : I) (j : I)
+    [ ~i -> mLeft @ j, i -> mRight @ j, ~j -> mFrom, j -> mTo ]
+def meaningIsSet : isSet Meaning :=
+  fun (x : Meaning) (y : Meaning) (p : Path Meaning x y) (q : Path Meaning x y) =>
+    fun (i : I) => fun (j : I) => meaningSquash x y p q i j
+def meaningNorm : Meaning -> CodeNorm :=
+  fun (m : Meaning) => fold (fun (n : CodeNorm) => n) codeNormIsSet m
+-- Core semantic denotation and stored-vector embedding (Q-S1-1 (a), M1, Q-S4-2 (a)).
+def mu : Code -> Meaning :=
+  fun (c : Code) => makeMeaning (codeNorm c)
+def embed : Code -> Vec :=
+  fun (c : Code) => embedNorm (codeNorm c)
+-- Codebase collection (M4, Q-S4-1 (a)).
+family Codebase := makeCodebase (cbEntries : FreeMon Code)
+def cbEmpty : Codebase := makeCodebase (fmUnit Code)
+def cbAdd : Code -> Codebase -> Codebase :=
+  fun (c : Code) (cb : Codebase) => makeCodebase (fmCons Code c (cbEntries cb))
+def range : Codebase -> FreeMon Code :=
+  fun (cb : Codebase) => cbEntries cb
+-- Statically bounded top-k result collection (Q-S1-5 (a), Q-S4-1 (a)).
+family TopK : Size -> Type 0 :=
+    topKEmpty (topKCap : Size) : TopK topKCap
+  | topKCons (topKPrev : Size) (topKHead : Code) (topKTail : TopK topKPrev) : TopK (szS topKPrev)
+def topKItems : (k : Size) -> TopK k -> FreeMon Code :=
+  fun (k : Size) (r : TopK k) =>
+    elim (fun (n : Size) (t : TopK n) => FreeMon Code)
+      (fun (cap : Size) => fmUnit Code)
+      (fun (prev : Size) (hd : Code) (tl : TopK prev) (ih : FreeMon Code) => fmCons Code hd ih)
+      r
+def topKLen : (k : Size) -> TopK k -> Size :=
+  fun (k : Size) (r : TopK k) =>
+    elim (fun (n : Size) (t : TopK n) => Size)
+      (fun (cap : Size) => sz0)
+      (fun (prev : Size) (hd : Code) (tl : TopK prev) (ih : Size) => szS ih)
+      r
+def retrieve : (k : Size) -> Code -> Codebase -> TopK k :=
+  fun (k : Size) (q : Code) (cb : Codebase) =>
+    top_k k (fun (c : Code) => sim (embed q) (embed c)) (range cb)
+-- Cubical hcomp open-box filler and path composition over Code (M2, L2, L4).
+def applyFill : (orig : Code) -> (filled : Code) -> Path Code orig filled -> Path Code orig filled :=
+  fun (orig : Code) (filled : Code) (p : Path Code orig filled) =>
+    fun (i : I) =>
+      hcomp Code (~i \/ i) (fun (j : I) => [ ~i -> orig, i -> p @ j ]) orig
+def compPath : (x : Code) -> (y : Code) -> (z : Code) -> Path Code x y -> Path Code y z -> Path Code x z :=
+  fun (x : Code) (y : Code) (z : Code) (p : Path Code x y) (q : Path Code y z) =>
+    trans Code x y z p q
+def compPathAssoc : (w : Code) -> (x : Code) -> (y : Code) -> (z : Code) ->
+  (p : Path Code w x) -> (q : Path Code x y) -> (r : Path Code y z) ->
+  Path (Path Code w z) (compPath w y z (compPath w x y p q) r) (compPath w x z p (compPath x y z q r)) :=
+  fun (w : Code) (x : Code) (y : Code) (z : Code) (p : Path Code w x) (q : Path Code x y) (r : Path Code y z) =>
+    codeIsSet w z (compPath w y z (compPath w x y p q) r) (compPath w x z p (compPath x y z q r))
+-- Pure model-free rewrite transaction step (M4, M5).
+def rewrite : (k : Size) -> Code -> Addr -> (Code -> Code) -> (Code -> Option Code) -> Codebase -> Codebase :=
+  fun (k : Size) (q : Code) (phi : Addr) (proposal : Code -> Code) (candidate : Code -> Option Code) (cb : Codebase) =>
+    makeCodebase (rewriteEntries k phi proposal candidate (retrieve k q cb) (range cb))
+-- Guest-usable AST address helper over Size.
+def sizeToNat : Size -> Nat :=
+  fun (s : Size) =>
+    fold 0 (fun (n : Nat) => option n (fun (w : AddFits n 1) => natAdd n 1 w) (addFits n 1)) s
+def addrAt : Size -> Addr :=
+  fun (s : Size) => addrStep (sizeToNat s) addrRoot
 -- Static retrieval bound in the type (Q-S1-5 (a), former F15).
 family Hits (bound : Nat) := makeHits (hitCount : Nat)
 

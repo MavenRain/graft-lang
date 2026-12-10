@@ -1,0 +1,2 @@
+-- Distinct Code tokens have distinct deterministic embeddings (PATH_END).
+def badEmbedEq : Path Vec (embed (codeAtom sz0)) (embed (codeAtom (szS sz0))) := refl

@@ -24,11 +24,6 @@ static int checked_in(const char *domain_text, const char *text, Origin origin, 
     && parse_source(&arena, "test-domain", origin, &tokens, &decls, &diag)
     && check_program(&arena, &decls, &machine, &diag, mode);
   int passed = want == NULL ? ok : !ok && diag.code != NULL && strcmp(diag.code, want) == 0;
-  if (passed && want == NULL && machine.has_state) {
-    const CtorInfo *ci = &machine.ctors[machine.families[machine.state_family].first_ctor];
-    for (uint32_t i = 0; i < ci->field_count; i++)
-      passed &= eval_core(&machine, NULL, ci->fields[i].type) != NULL;
-  }
   if (!passed) {
     fprintf(stderr, "FAIL %s: wanted %s, got %s: %s\n", mode == CHECK_KIT ? "domain" : "guest",
             want == NULL ? "ok" : want, ok ? "ok" : diag.code == NULL ? "no diagnostic" : diag.code, text);
@@ -62,16 +57,6 @@ static int checked_fixture(const char *path) {
   return checked(source, ORIGIN_PROGRAM, CHECK_KIT, NULL);
 }
 
-static int law_guest(const char *text, const char *want) {
-  return checked_in(
-    "family Size := sz0 | szS (szPred : Size)\n"
-    "family Trunc1 (A : Type 0) := trunc1 (trunc1Of : A)\n"
-    "  | squash1 (squash1X : Trunc1 A) (squash1Y : Trunc1 A) (i : I) [ ~i -> squash1X, i -> squash1Y ]\n"
-    "sealed family Sl (A : Type 0) := slEta (slOf : A)\n"
-    "law def slOut : (A : Type 0) -> Sl A -> A := fun A c => fold (fun a => a) c\n",
-    text, ORIGIN_PROGRAM, CHECK_GUEST, want);
-}
-
 static int domain(const char *text, const char *want) {
   return checked(text, ORIGIN_DOMAIN, CHECK_KIT, want);
 }
@@ -82,7 +67,7 @@ static int guest(const char *text, const char *want) {
 
 static int normal_roundtrip_in(const char *domain_text, const char *type, const char *body) {
   char source[4096];
-  char normal[2048];
+  char normal[4096];
   Arena arena;
   Diag diag;
   TokenList tokens = {0};
@@ -109,6 +94,28 @@ static int normal_roundtrip_in(const char *domain_text, const char *type, const 
 
 static int normal_roundtrip(const char *type, const char *body) {
   return normal_roundtrip_in("", type, body);
+}
+
+static int exact_vec_literal(void) {
+  char source[4096];
+  const char *prefix = "def bits : Vec := vecBits v";
+  const char *domain_text = "family Size := sz0 | szS (szPred : Size)";
+  size_t at = strlen(prefix);
+  uint32_t w;
+  int ok;
+  memcpy(source, prefix, at);
+  for (w = 0; w < VEC_WORDS; w++) {
+    memcpy(source + at, "80007fff0001ffff", 16u);
+    at += 16u;
+  }
+  snprintf(source + at, sizeof source - at,
+    "\ndef lane0 : Path Real (vecAt sz0 bits) (realBits 18446744073709551615) := refl"
+    "\ndef lane1 : Path Real (vecAt (szS sz0) bits) (realBits 1) := refl"
+    "\ndef lane2 : Path Real (vecAt (szS (szS sz0)) bits) (realBits 32767) := refl"
+    "\ndef lane3 : Path Real (vecAt (szS (szS (szS sz0))) bits) (realBits 18446744073709518848) := refl");
+  ok = checked_in(domain_text, source, ORIGIN_PROGRAM, CHECK_GUEST, NULL);
+  source[strlen(prefix) + 1000u] = 'g';
+  return checked_in(domain_text, source, ORIGIN_PROGRAM, CHECK_GUEST, "TYPE_MISMATCH") && ok;
 }
 
 static int len_roundtrip(const char *type, const char *body) {
@@ -158,7 +165,7 @@ int main(void) {
   ok &= checked_fixture("test/ir/lazy.lang");
   ok &= checked_fixture("test/ir/proof-trap.lang");
   /* Diagnostics can print binders while constructor slots are still unnamed. */
-  ok &= domain("state State := makeState (value : fun (x : Nat) => x)", "TYPE_MISMATCH");
+  ok &= domain("family Box := makeBox (value : fun (x : Nat) => x)", "TYPE_MISMATCH");
   /* Time words are forbidden in local scopes as well as declarations. */
   ok &= domain("def bad : (now : Nat) -> Nat := fun x => x", "REFUSE_TIME");
   ok &= domain("def bad : Nat -> Nat := fun clock => clock", "REFUSE_TIME");
@@ -181,8 +188,22 @@ int main(void) {
     "Path Nat (len Unit (hcomp (FreeMon Unit) i0 (fun (i : I) => [ ]) (fmUnit Unit))) 0", "refl");
   ok &= internal_print_refused("Type 0", "Strm Unit");
   ok &= internal_print_refused("Strm Unit", "strmCorec Unit Unit (fun s => s) (fun s => s) unit");
-  ok &= normal_roundtrip("Map Nat Nat -> Nat", "fun m => mapGet m 0");
-  ok &= normal_roundtrip("Map Nat Nat -> Map Nat Nat", "fun m => mapSet m 0 1");
+  /* S4 Real, Vec, sim and set-squash round-trips (Q-S4-1 (a), Q-S4-2 (a)). */
+  ok &= normal_roundtrip("Real -> Real", "fun r => realNeg r");
+  ok &= normal_roundtrip("Vec -> Vec -> Real", "fun u v => sim u v");
+  ok &= normal_roundtrip("Real", "realBits 9223372036854775808");
+  ok &= normal_roundtrip_in("family Size := sz0 | szS (szPred : Size)",
+                           "Vec", "vecAxis sz0 (realOf 1)");
+  ok &= guest("def bits : Real := realBits 18446744073709551615", NULL);
+  ok &= guest("def bad : Real := realBits unit", "TYPE_MISMATCH");
+  ok &= guest("def bad : Vec := vecBits v0", "TYPE_MISMATCH");
+  ok &= exact_vec_literal();
+  ok &= normal_roundtrip("(x : Real) -> (y : Real) -> (p : Path Real x y) -> (q : Path Real x y) -> Path (Path Real x y) p q",
+                         "fun x y p q => fun i => fun j => realSquash x y p q i j");
+  ok &= normal_roundtrip("(x : Vec) -> (y : Vec) -> (p : Path Vec x y) -> (q : Path Vec x y) -> Path (Path Vec x y) p q",
+                         "fun x y p q => fun i => fun j => vecSquash x y p q i j");
+  ok &= guest("def hcompReal : Path Real (hcomp Real i0 (fun (i : I) => [ ]) realZero) realZero := refl", NULL);
+  ok &= guest("def hcompVec : Path Vec (hcomp Vec i0 (fun (i : I) => [ ]) vecZero) vecZero := refl", NULL);
   /* Recursive occurrences under function domains remain forbidden in paths. */
   ok &= domain("family Bad := base | mkBad (x : Bad) "
                "(p : Path (Bad -> Bad) (fun (y : Bad) => x) (fun (y : Bad) => x))",
@@ -337,7 +358,7 @@ int main(void) {
   ok &= domain("family F : ((G : Type 0) -> G -> G) -> Type 0 := "
                "mk (x : (T : Type 0) -> T -> T) : F x and G := g", NULL);
   ok &= domain("family F (G : Nat) : Path Nat G G -> Type 0 := mk (x : Path Nat G G) : F G x and G := g", NULL);
-  ok &= domain("state State : Nat -> Type 0 := st (counter : Nat) : State counter", "REFUSE_STATE");
+  ok &= domain("family BadB := makeBadB (count : Nat) [ i1 -> missing ]", "DOMAIN_FAMILY");
   ok &= domain("family U := u\n"
                "family T := pt (value : Nat) | arc (i : I) "
                "[ ~i -> pt (fold 0 u), i -> pt (fold 0 u) ]", NULL);
@@ -389,10 +410,9 @@ int main(void) {
   ok &= domain("def bad : Type 0 := Path (Type 0) Nat Nat", "TYPE_MISMATCH");
   ok &= domain("def good : Type 1 := Path (Type 0) Nat Nat", NULL);
   ok &= domain("def ConstNat : Nat -> Type 0 := fun n => Nat\n"
-               "state State := makeState (count : Nat) (other : ConstNat count)\n"
-               "def init : State := makeState 3 7\n"
+               "family Box := makeBox (count : Nat) (other : ConstNat count)\n"
+               "def init : Box := makeBox 3 7\n"
                "def value : Path Nat (other init) 7 := refl", NULL);
-  ok &= domain("state State := makeState (count : Nat) (proof : Path Nat count count)", "REFUSE_STATE");
   ok &= domain("family U := makeU (decode : Type 0)\n"
                "def bad : Type 0 := Path U (makeU Nat) (makeU Nat)", "TYPE_MISMATCH");
   ok &= domain("family U := makeU (decode : Type 0)\n"
@@ -448,21 +468,6 @@ int main(void) {
   ok &= domain("cofamily Pf (A : Type 0) := pfCorec (pfOut : A) (pfT : Pf A) (pfP : Path (Pf A) pfT pfT)", "REFUSE_CELL");
   ok &= domain("cofamily Cf (A : Type 0) := cfCorec (cfOut : A) (cfNext : Cf A -> List (Cf A))", "REFUSE_CELL");
   ok &= domain("cofamily Lu (A : Type 0) := luCorec (luOut : A) (luNext : Type 0 -> Lu A)", "REFUSE_CELL");
-  /* `sealed family` and `law def` are domain-only modifiers (the law-only rule).
-     A sealed family is a cell monad; a program cannot use either. */
-  ok &= domain("sealed family Sl (A : Type 0) := slEta (slOf : A)", NULL);
-  ok &= domain("sealed family Sl (A : Type 0) := slEta (slOf : A)\n"
-               "law def slOut : (A : Type 0) -> Sl A -> A := fun A c => fold (fun a => a) c", NULL);
-  ok &= domain("sealed family Sc := sc0 | sc1", "REFUSE_CELL");
-  ok &= guest("sealed family Sl (A : Type 0) := slEta (slOf : A)", "REFUSE_DATA");
-  ok &= guest("law def lawId : Type 1 := Type 0", "REFUSE_DATA");
-  /* slOut is a law def (the law-only rule): a guest use outside a law type is
-     refused, a use in a Trunc1 argument is not law-only, and a program
-     def cannot take the name of the law def. */
-  ok &= law_guest("def peek : Sl Size -> Size := fun c => slOut Size c", "REFUSE_LAW");
-  ok &= law_guest("def settle : (c : Sl Size) -> Trunc1 (Path Size (slOut Size c) sz0) -> Size :=\n"
-                  "  fun c p => sz0", NULL);
-  ok &= law_guest("def slOut : Size := sz0", "REFUSE_NAME");
   /* The generated names are R4 names: a bisimulation name, a destructor
      name and a corecursor name that an earlier def holds are refused. */
   ok &= domain("def StrmBisim : Type 1 := Type 0\n"

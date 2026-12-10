@@ -26,11 +26,8 @@ static const struct {
   {"axiom", TOK_KW_AXIOM},
   {"Type", TOK_KW_TYPE},
   {"Sigma", TOK_KW_SIGMA},
-  {"state", TOK_KW_STATE},
   {"and", TOK_KW_AND},
   {"cofamily", TOK_KW_COFAMILY},
-  {"sealed", TOK_KW_SEALED},
-  {"law", TOK_KW_LAW},
 };
 
 const char *tok_kind_name(TokKind kind) {
@@ -60,11 +57,8 @@ const char *tok_kind_name(TokKind kind) {
     case TOK_KW_AXIOM: return "'axiom'";
     case TOK_KW_TYPE: return "'Type'";
     case TOK_KW_SIGMA: return "'Sigma'";
-    case TOK_KW_STATE: return "'state'";
     case TOK_KW_AND: return "'and'";
     case TOK_KW_COFAMILY: return "'cofamily'";
-    case TOK_KW_SEALED: return "'sealed'";
-    case TOK_KW_LAW: return "'law'";
   }
   return "a token";
 }

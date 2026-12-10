@@ -10,13 +10,12 @@ monad.lang
 paths.lang
 quot.lang
 sigma.lang
-state-no-history.lang
 trunc.lang
 universes.lang
 equiv.lang
 glue.lang
 univ.lang
 elim.lang
-history-bind.lang
 fits.lang
 codebase.lang
+sim-bounds.lang

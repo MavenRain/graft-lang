@@ -41,7 +41,6 @@ typedef struct {
   const Term *type;
   int line;
   int col;
-  int history; /* after the history marker of the state form (slice K3a) */
 } Field;
 
 typedef struct {
@@ -78,9 +77,6 @@ typedef struct {
   DeclKind kind;
   Origin origin;
   int is_rec;
-  int is_state; /* the state form, a family with the keyword state (slice K3a) */
-  int is_sealed; /* `sealed family` (S5): guest elim and fold are law-only */
-  int is_law;    /* `law def` (S5): the def is law-only (the law-only rule) */
   int line;
   int col;
   const char *name;
