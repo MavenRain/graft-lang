@@ -409,6 +409,42 @@ WebFetch on 2026-12-08 under `Q-S1-10 (a)`):
   `make check` uses only deterministic fault-injected shims (`build/modeltool`);
   a live Ollama smoke test is optional and manual.
 
+The agent CLI surface (A1, S10, `Q-S10-1` to `Q-S10-4` all (a), keeping
+`CHECKER_FILES` and `CHECKER_HASH` untouched):
+
+- Canonical formatter (`src/fmt.{h,c}`, `Q-S10-1 (a)`): `langc [--kit] fmt
+  [--check] PROG` lexes, parses (`ORIGIN_PROGRAM`) and prints canonical surface
+  syntax iteratively on left spines with minimal parentheses (precedence levels
+  L0 to L5) and merged binder and field runs, stripping `--` comments and
+  self-verifying the AST round-trip in isolated scratch arenas (`FMT_INTERNAL`
+  on mismatch). Default writes canonical output to stdout; `--check` exits 0 if
+  byte-equal or 1 with `FMT_DIFF` without touching disk; `-i` is refused with
+  `USAGE` (exit 2). Formatting is idempotent across `domain/domain.lang` and
+  all 34 examples and invariant under `langc add` database hashes.
+- Structured check output (`src/check_json.{h,c}`, `docs/CHECK-JSON.md`,
+  `Q-S10-2 (a)`): `langc [--kit] check --json PROG` prints one single-line
+  `graft-check-v1` JSON object to stdout (`schema`, `ok`, `counts` with
+  `parsed`, `typed` and `laws` over `ORIGIN_PROGRAM` defs, and `diagnostics`
+  with `code`, `def`, `line`, `col`, `message` and `hint`) while keeping
+  standard stderr diagnostics. Exit codes: 0 accepted, 1 lex/parse/check/OOM
+  refusal (JSON + stderr), 2 IO/IO_SIZE (JSON with zero counts + stderr) or
+  `USAGE` (empty stdout + stderr). A strictly sorted 56-row static hint table
+  plus non-empty fallback covers every literal diagnostic code in `src/`.
+- Read-only MCP server (`src/jsonin.{h,c}`, `src/mcp.{h,c}`, `Q-S10-3 (a)`):
+  `langc [--kit] [--db DB] mcp` serves newline-delimited JSON-RPC 2.0 over
+  stdio (`SIGPIPE` ignored; default DB `graft.db`, opened `DB_OPEN_READ` per
+  call, zero disk writes, zero network or model calls). Strict integer-only
+  RFC 8259 parsing enforces 1 MiB line/source cap, depth cap 32, duplicate-key
+  and invalid-UTF-8 refusal, 64 MiB per-request arena and 16 MiB query output
+  cap. Supports MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26`
+  and `2024-11-05` (`serverInfo` `graft-langc`/`s10`), methods `initialize`,
+  `notifications/initialized`, `ping`, `tools/list` and `tools/call`, and 7
+  read-only tools (`readOnlyHint: true`): `check`, `fmt`, `query` (optional
+  `arg` for `history`), `callers`, `dependents`, `type` and
+  `find_by_signature`. Zero `abort`, `exit`, `_Exit`, `assert`, `strtod`,
+  `strtof`, `getenv`, `raise`, `float` or `double` in `src/fmt.c`,
+  `src/check_json.c`, `src/jsonin.c` or `src/mcp.c`.
+
 The facts from `probe/CAPABILITY.md` that set the design:
 
 - `langc` takes one program file only, with no `import` and no `--json` or
@@ -428,9 +464,10 @@ The facts from `probe/CAPABILITY.md` that set the design:
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
 `build/fronttool`, `build/pathtool`, `build/notraptool`, `build/esmtool`,
-`build/rvtool`, `build/rvchecktool`, `build/storetool`, `build/modeltool` and
+`build/rvtool`, `build/rvchecktool`, `build/evmtool`, `build/storetool`,
+`build/modeltool`, `build/fmttool`, `build/mcptool` and
 `build/checkerhashtool`): TinyCC `-Wall -Werror` and Clang `-Wall -Wextra
--Wswitch-enum -Werror` clean across all 11 targets; 34 examples check
+-Wswitch-enum -Werror` clean across all 14 targets; 34 examples check
 (including guest `examples/base-signature.lang`, guest `examples/laws-s6.lang`,
 kit `examples/sim-bounds.lang` and kit `examples/zkcore.lang`), 16 parse
 refusals, 147 check refusals (including S6 unproved L5 equivalence rows
@@ -459,11 +496,19 @@ composed `rewrite` `txlog` chain, S6 `src/db/` R1 static scan covering
 `src/db/txn.c`, S7 `--txn` dry-run emit + `apply-txn` commit matching direct
 `rewrite`, S7 replay stale-codebase and 0-repoint refusals, S7 `apply-txn`
 rollbacks across malformed, truncated, schema, checker hash, empty repoints,
-claim mismatch and law violation, and S7/S8 target backend R1 static scan over
-`src/wasm.c`, `src/esm.c` and `src/riscv.c`), a dash scan forbids U+2013 and
-U+2014 outside `design/DESIGN.md`, and review, domain and path regressions
-pass. There is no axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses
-every axiom in a program.
+claim mismatch and law violation, and S7/S8/S9/S10 R1 static scans over
+`src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c`, `src/base/keccak.c`,
+`src/fmt.c`, `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`), 8 EVM CLI
+refusals, 2 EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM
+`txn/v1` checks, 10 optional Constantinople geth `evm` differential checks,
+`build/fmttool unit` and `fixed` across 35 files (0 skipped, 0 diffs), 16
+`fmt` CLI checks (including `add` DB hash invariance), 48 `check --json`
+checks (including 56 hints / 0 missing), `build/mcptool unit` and `serve` (45
+requests / 23 tool calls / 23 error checks, DB SHA-256 read-only invariance)
+plus 5 `mcp` CLI refusals, a dash scan forbids U+2013 and U+2014 outside
+`design/DESIGN.md`, and review, domain and path regressions pass. There is no
+axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in a
+program.
 
 ## 9. Open items
 
@@ -564,8 +609,8 @@ O20 records the host CLI gap found by the probe.
   text or Wasm only. Database verbs (`add`, `rename`, `export`, `query`) are
   implemented in S3; S7 implemented T1 targets (`--wasm`, `--esm`, `--txn` and
   `apply-txn`); T2 proof forms were implemented in S8 (`--riscv`) and S9
-  (`--evm`), completing M2; agent verbs come in S10 (`fmt`, `check --json`,
-  `mcp`).
+  (`--evm`), completing M2; S10 implemented the agent CLI verbs (`fmt`,
+  `check --json`, `mcp`).
 - O21 (`Q-S4-2`). Law L1 on the HIT `Code` for `embed`, `mu` and `top_k`.
   RULED 2026-12-09 (USER): (a) `Vec` and `Real` get total builtin set
   proofs (`vecIsSet`, `realIsSet`: finite data with decidable equality);
@@ -597,6 +642,17 @@ O20 records the host CLI gap found by the probe.
   interpreter + `calldata TXN` + optional geth `evm` differential). RULED
   2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 8 and 11).
   Implemented in S9.
+- O26 (`Q-S10-1` to `Q-S10-4`). S10 M3 agent CLI (`langc [--kit] fmt [--check]
+  PROG` AST canonical printer with AST round-trip self-check and `add` hash
+  invariance; `langc [--kit] check --json PROG` `graft-check-v1` schema with
+  `parsed`/`typed`/`laws` counts, `line`/`col` locations, 56-code sorted hint
+  table and `docs/CHECK-JSON.md`, keeping `CHECKER_FILES` and `CHECKER_HASH`
+  untouched; `langc [--kit] [--db DB] mcp` read-only stdio NDJSON JSON-RPC 2.0
+  server with strict integer-only RFC 8259 parser, bounded caps and 7 read-only
+  tools; separate `build/fmttool` and `build/mcptool` harnesses and R1 static
+  scans over `src/fmt.c`, `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`).
+  RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 9 and 11).
+  Implemented in S10.
 
 ## 10. Milestones
 
@@ -607,19 +663,17 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M2 S9 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+Status (M3 S10 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
 `fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) and M2
-(S7 `479819a`, S8 `cba72f3`, S9 staged) are complete. S9 adds the
-chain-agnostic Constantinople EVM anchor proof form `--evm` under rulings
-`Q-S9-1` to `Q-S9-4` (all (a)): `src/evm.{c,h}` and `src/base/keccak.{c,h}`
-emitting deterministic creation and runtime bytecode (493 bytes creation,
-runtime offset 82, 411 bytes runtime) with slots 0..2 (root, owner, count),
-name map `keccak256(key . 3)`, strict ABI `anchor` (1..64 rows) + views,
-`LOG2 Anchored`, total `GraftError(uint256)` revert codes 1..5, closed
-Constantinople opcode allowlist (no `PUSH0`) and static `PUSH2` jumps;
-`test/evmtool.c` providing independent verification, an in-process subset
-interpreter, `calldata TXN` / `txn-run` integration over `graft-lang/txn/v1`,
-54 suite checks, 42 bad rows, 21 txn integration checks, 2 byte pins, 8 CLI
-refusals and optional Constantinople geth `evm` differential (10 checks); and
-R1 static scans extended to `src/evm.c` and `src/base/keccak.c`. Milestone M3
-starts next with S10 (`langc fmt`, `langc check --json`, `langc mcp`).
+(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) are complete; M3 S10 is staged. S10
+adds the agent CLI surface under rulings `Q-S10-1` to `Q-S10-4` (all (a)):
+`src/fmt.{h,c}` (`langc [--kit] fmt [--check] PROG`), `src/check_json.{h,c}` +
+`docs/CHECK-JSON.md` (`langc [--kit] check --json PROG`, `graft-check-v1`, 56
+hints, `CHECKER_HASH` unchanged), `src/jsonin.{h,c}` + `src/mcp.{h,c}` (`langc
+[--kit] [--db DB] mcp` read-only stdio NDJSON JSON-RPC 2.0 server with 7
+read-only tools), `test/fmttool.c` (`build/fmttool`) and `test/mcptool.c`
+(`build/mcptool`), gated across 14 TinyCC + Clang targets, 35 fixed-point
+files, 16 `fmt` CLI checks, 48 `check --json` checks (56 hints / 0 missing),
+45 MCP requests / 23 tool calls / 23 error checks / 5 CLI refusals (DB SHA-256
+read-only invariant) and extended R1 static scans. Slice S11 (`SKILL.md`, final
+`AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md`) comes next.

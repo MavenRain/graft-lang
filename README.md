@@ -22,8 +22,11 @@ transactions; T2 proof form `--riscv` static RV64IM ELF64 for SP1 v6.3.1 with
 `build/rvtool`, `examples/zkcore.lang` and a 4-way differential gate; and T2
 proof form `--evm` chain-agnostic Constantinople EVM anchor bytecode with
 `build/evmtool` verifier, in-process interpreter and `txn/v1` calldata
-bridge). M3 (agent CLI, docs and manifests) starts next with slice S10.
-`docs/PLAN.md` holds the rulings, the readings, the slices and the open
+bridge), and M3 slice S10 complete (agent CLI: `langc fmt [--check]`, `langc
+check --json` with `docs/CHECK-JSON.md`, and read-only stdio JSON-RPC 2.0
+`langc [--db DB] mcp` server with 7 read-only tools). Slice S11 (`SKILL.md`,
+final `AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md`) comes
+next. `docs/PLAN.md` holds the rulings, the readings, the slices and the open
 questions.
 
 ## When to use graft-lang (draft)
@@ -42,7 +45,8 @@ questions.
 - `docs/PLAN.md`: the rulings, the readings, the slices and the open
   questions.
 - `AGENTS.md`: how an agent uses the language (draft).
-- `SPEC.md`: the specification (draft at slice S9).
+- `SPEC.md`: the specification (draft at slice S10).
+- `docs/CHECK-JSON.md`: the `graft-check-v1` schema for `langc check --json`.
 - `models/`: pinned prompt templates for CodeRankEmbed Q8_0 and FastApply-1.5B
   Q8_0 (SHA-256 hashes in `PIN`).
 - `formers/FORMERS.md`: the type formers. `formers/tcc-wasm.md` gives their

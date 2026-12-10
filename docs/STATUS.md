@@ -1,16 +1,42 @@
 # graft-lang status
 
-This build completes slice S9 and milestone M2 (T2 proof form `--evm`
-chain-agnostic Constantinople EVM anchor bytecode, `src/evm.{c,h}`,
-`src/base/keccak.{c,h}`, `build/evmtool` independent verifier, in-process
-subset interpreter, `graft-lang/txn/v1` `calldata` bridge and optional
-Constantinople geth `evm` differential) on top of milestone M0 (seed
-`4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3 `eabca38`, S4
-`93678b2`, S5 `9b76190`, S6 `012fd9c`) and M2 S7 (`479819a`) and S8
-(`cba72f3`). Milestone M3 starts next with slice S10 (`langc fmt`, `langc
-check --json`, `langc mcp`).
+This build completes slice S10 (M3 agent CLI: `langc fmt`, `langc check --json`
+with `docs/CHECK-JSON.md`, `langc mcp` read-only stdio JSON-RPC 2.0 server,
+`build/fmttool` and `build/mcptool`, keeping `CHECKER_FILES` and `CHECKER_HASH`
+untouched) on top of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`),
+milestone M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) and
+milestone M2 (S7 `479819a`, S8 `cba72f3`, S9 `617497b`). Slice S11 (`SKILL.md`,
+final `AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md`) comes
+next.
 
 ## Implemented
+
+- M3 agent CLI (`A1`, `Q-S10-1` to `Q-S10-4` all (a), R1): `src/fmt.{h,c}`
+  implements an AST canonical surface syntax printer (`langc [--kit] fmt
+  [--check] PROG`, no `-i`, iterative left-spine printing with minimal parens
+  L0 to L5, merged binder and field runs, stripping `--` comments, working on
+  unchecked source, self-verifying the AST round-trip in isolated scratch
+  arenas with `FMT_INTERNAL` on mismatch, `--check` exiting 0 or 1 `FMT_DIFF`
+  without modifying disk); `src/check_json.{h,c}` and `docs/CHECK-JSON.md`
+  implement `langc [--kit] check --json PROG` (`graft-check-v1` schema with
+  `parsed`, `typed` and `laws` counts over `ORIGIN_PROGRAM` defs, `line`/`col`
+  recovery from lex/parse messages or `DeclList`, 56-row strictly sorted static
+  hint table plus fallback, stderr preserved, exit 0/1/2, `src/front/*` and
+  `CHECKER_HASH` untouched); `src/jsonin.{h,c}` and `src/mcp.{h,c}` implement
+  `langc [--kit] [--db DB] mcp` (read-only stdio NDJSON JSON-RPC 2.0 server,
+  `SIGPIPE` ignored, default `graft.db`, `DB_OPEN_READ` per call, zero disk
+  writes or network/model calls, strict integer-only RFC 8259 parser with 1 MiB
+  line/source cap, depth 32, duplicate-key and UTF-8 refusal, 64 MiB per-request
+  arena, 16 MiB query output cap, MCP `2025-11-25`..`2024-11-05`, `initialize`,
+  `notifications/initialized`, `ping`, `tools/list`, `tools/call`, and 7
+  read-only tools: `check`, `fmt`, `query` with optional `arg` for `history`,
+  `callers`, `dependents`, `type`, `find_by_signature`); `test/fmttool.c`
+  (`build/fmttool`) and `test/mcptool.c` (`build/mcptool`) gate unit,
+  fixed-point (35 files / 0 skipped / 0 diffs), `fmt` CLI (16 checks incl. `add`
+  DB hash invariance), `check --json` (48 checks incl. 56 hints / 0 missing),
+  `mcp` end-to-end (45 requests / 23 tool calls / 23 error checks, DB SHA-256
+  read-only invariance, 5 CLI refusals) and R1 static scans over `src/fmt.c`,
+  `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`.
 
 - T2 proof form `--evm` (`Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4` all (a), R1):
   `src/evm.{c,h}` and `src/base/keccak.{c,h}` implement a two-pass assembler
@@ -199,12 +225,13 @@ check --json`, `langc mcp`).
   with static bound (`Q-S1-5 (a)`), exercised in `examples/codebase.lang`,
   `examples/laws.lang`, `test/check/codebase-path-end.lang`,
   `test/check/hits-bound.lang` and `test/ir/spine.lang`.
-- S1 to S9 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
+- S1 to S10 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
   `Q-S3-2`, `Q-S4-1`, `Q-S4-2`, `Q-S5-1`, `Q-S6-1` to `Q-S6-4` (with
-  defaults D1 to D3), `Q-S7-1` to `Q-S7-4`, `Q-S8-1` to `Q-S8-4` and `Q-S9-1`
-  to `Q-S9-4` recorded in `docs/PLAN.md` and `SPEC.md`; Hugging Face model
-  card licenses checked via WebFetch (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0`
-  `apache-2.0`) and exact prompt templates pinned in `models/`.
+  defaults D1 to D3), `Q-S7-1` to `Q-S7-4`, `Q-S8-1` to `Q-S8-4`, `Q-S9-1`
+  to `Q-S9-4` and `Q-S10-1` to `Q-S10-4` recorded in `docs/PLAN.md` and
+  `SPEC.md`; Hugging Face model card licenses checked via WebFetch
+  (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and exact prompt
+  templates pinned in `models/`.
 - SQLite amalgamation `3.54.1` vendored in `vendor/sqlite/`, built with
   TinyCC and `-DSQLITE_DISABLE_INTRINSIC`, linked into `build/langc`,
   `build/evmtool`, `build/storetool` and `build/modeltool`, and gated by
@@ -212,7 +239,7 @@ check --json`, `langc mcp`).
 - Host capability probe (`probe/CAPABILITY.md`) run under `probe/guard.py`
   (`4096 MB`, `120 s`).
 - Gate (`make check`): TinyCC build, Clang `-Wall -Wextra -Wswitch-enum
-  -Werror` check across 12 targets, 34 examples, 16 parse refusals, 147
+  -Werror` check across 14 targets, 34 examples, 16 parse refusals, 147
   check refusals, 8 kit-only refusals, 130 evals, 34 IR lowerings, 7 IR
   refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
   rows, 13 ESM bad rows, 12 spine evals, 37 validated and `notraptool`-clean
@@ -222,11 +249,16 @@ check --json`, `langc mcp`).
   RISC-V) with 0 mismatches, 0 traps and 0 throws, 14 `zkcore` spot checks, 7
   `--riscv` IR refusal checks, 2 ELF64 byte pins, 71 RISC-V bad rows, 28 + 2
   `rvchecktool` rows, SQLite probe, 29 store checks (including 143
-  `build/modeltool` checks and target backend R1 scan over `src/wasm.c`,
-  `src/esm.c`, `src/riscv.c`, `src/evm.c` and `src/base/keccak.c`), 8 EVM CLI
-  refusals, 2 EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM
-  `txn/v1` checks, 10 optional Constantinople geth `evm` differential checks,
-  dash scan, review regressions, `build/fronttool` and `build/pathtool`.
+  `build/modeltool` checks and R1 scans over `src/wasm.c`, `src/esm.c`,
+  `src/riscv.c`, `src/evm.c`, `src/base/keccak.c`, `src/fmt.c`,
+  `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`), 8 EVM CLI refusals, 2
+  EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM `txn/v1` checks,
+  10 optional Constantinople geth `evm` differential checks, `build/fmttool
+  unit` and `fixed` (35 files / 0 skipped / 0 diffs), 16 `fmt` CLI checks, 48
+  `check --json` checks (56 hints / 0 missing), `build/mcptool unit` and
+  `serve` (45 requests / 23 tool calls / 23 error checks; DB read-only shasum
+  invariant) plus 5 `mcp` CLI refusals, dash scan, review regressions,
+  `build/fronttool` and `build/pathtool`.
 
 S4 review also covers zero-limit rewrites, preservation of unselected
 entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
@@ -235,8 +267,9 @@ re-import, including normalized proof types.
 
 ## Remaining work (M3)
 
-1. M3 (S10 to S13): agent CLI (`fmt`, `check --json`, `mcp`), docs and
-   token comparison, discovery and x402 manifests, and final audit.
+1. M3 (S11 to S13): docs and token comparison (`SKILL.md`, final `AGENTS.md`,
+   final `README.md` when-to table, `docs/TOKENS.md`), discovery and x402
+   payment manifests, and final audit.
 
 ## Known limits
 
@@ -246,8 +279,7 @@ re-import, including normalized proof types.
   run-time heap use has no static bound (`test/ir/spine.lang`,
   `test/ir/lazy.lang`, `test/ir/zkloop.lang`) or when lowering S4
   `Real`/`Vec` base-signature ops (`test/ir/base-sim.lang`), single-file
-  source input with no `import` or `check --json` (until S10), 1 MiB source
-  file cap and 1 GiB arena cap.
+  source input with no `import`, 1 MiB source file cap and 1 GiB arena cap.
 - Real SHA-256 and 768-vector zkVM guest lowering is deferred past S8
   (`Q-S8-4 (a)`): the first-order IR has no bitwise/shift operations or
   run-time indexed arrays yet, so S8 validates the Nat-word rewrite core in
@@ -322,3 +354,19 @@ and `txn-run` over live `graft-lang/txn/v1` documents (21 checks), R1 static
 scans over `src/evm.c` and `src/base/keccak.c`, and optional Constantinople
 geth `evm` differential checks (10 checks; skips cleanly when `evm` is
 absent).
+
+The agent CLI layer (`src/fmt.{h,c}`, `src/check_json.{h,c}`,
+`src/jsonin.{h,c}`, `src/mcp.{h,c}`, `docs/CHECK-JSON.md`, `test/fmttool.c`,
+`test/mcptool.c`) stays outside `CHECKER_FILES` so `CHECKER_HASH` never
+changes. `src/fmt.c` prints canonical AST syntax iteratively on left spines
+and verifies AST round-trip in isolated scratch arenas. `src/check_json.c`
+emits `graft-check-v1` JSON with `parsed`, `typed` and `laws` counts,
+`line`/`col` locations and a 56-code sorted static hint table. `src/jsonin.c`
+and `src/mcp.c` serve read-only newline-delimited JSON-RPC 2.0 over stdio
+opening `graft.db` with `DB_OPEN_READ` per call and zero disk writes or
+network calls. `test/gate.sh` verifies R1 static scans over all four agent
+source files, `build/fmttool unit` and `fixed` across 35 files, 16 `fmt` CLI
+checks (including `add` DB hash invariance), 48 `check --json` checks
+(including 56-code hint completeness), `build/mcptool unit` and `serve` (45
+requests, 23 tool calls, 23 error checks, DB SHA-256 read-only invariance)
+and 5 `mcp` CLI refusal checks.

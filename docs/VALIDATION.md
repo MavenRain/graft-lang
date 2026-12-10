@@ -3,43 +3,71 @@
 Date: 2026-12-10. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
 `1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`, optional geth
-`evm` `1.14.12-stable`. Host executable: `build/langc` on S8 commit `cba72f3`
-with slice S9 changes on disk (completing milestone M2).
+`evm` `1.14.12-stable`. Host executable: `build/langc` on S9 commit `617497b`
+with slice S10 changes on disk (M3 agent CLI).
 
-The S9 clean gate passed (`graft-lang-work/s9/S9-gate.log`). The gate builds
+The S10 clean gate passed (`graft-lang-work/s10/S10-gate.log`). The gate builds
 `build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
 `build/esmtool`, `build/rvtool`, `build/rvchecktool`, `build/evmtool`,
-`build/storetool`, `build/modeltool`, `build/checkerhashtool`,
-`build/checker_hash.h` and `build/probe/sqlite-probe` with TinyCC (`-std=c99
--Wall -Werror`), runs Clang syntax and warning checks (`-std=c99 -Wall -Wextra
--Wswitch-enum -Werror`) across all twelve targets, and runs `test/gate.sh`,
-`test/review.sh`, `build/fronttool` and `build/pathtool`. Counts: 34 examples
-(0 failed), 16 parse refusals, 147 check refusals, 8 kit-only refusals, 1 time
-hint, 130 evals, 1 build check, 34 IR lowerings, 7 IR refusals, 2 golden IR
-lowerings, 3 notrap module checks, 10 notrap bad rows (including unguarded
-`div_u`/`rem_u` and `i64.div_s` `0x7F`), 13 ESM bad rows, 12 spine evals, 37
-validated and `notraptool`-clean Wasm modules (with explicit `--wasm`
-byte-identical to `-o`), 37 `esmtool`-clean and no-`throw` ESM modules (with
-Flag ABI shape verified), 37 `rvtool --check` valid RV64IM ELF64 modules, 3842
-four-way differential cases (`langc eval` == Wasm == ESM == RISC-V) with 0
-mismatches, 0 traps and 0 throws, 14 `zkcore` rewrite-core checks, 7 `--riscv`
-IR refusal checks (no output file created), 2 deterministic ELF64 byte pins
-(`natops.elf`, `algebra.elf`), 71 RISC-V bad rows (63 mutated ELF rows in
-`test/rvcheck/expect.txt` plus 8 CLI/file rows), 28 in-process + 2 `--cli`
-`build/rvchecktool` rows, the SQLite `3.54.1` probe (`user_version 1`, `tables
-6`, `defs 1`, `foreign_keys 1`), 29 store checks (all S3 to S7 checks, 143
-`build/modeltool` checks with 0 failed, and target backend R1 static scan over
-`src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c` and `src/base/keccak.c`),
-8 EVM CLI refusals and refused-build output-preservation checks, 2 EVM
-creation-hex byte pins (0 mismatches), 54 in-process EVM suite checks, 42 EVM
-bad bytecode and hex rows (36 in-process + 6 CLI `verify`), 21 EVM `txn/v1`
-`calldata` and integration checks (two live multi-repoint `graft-lang/txn/v1`
-documents plus 3 `calldata` refusals), 10 Constantinople geth `evm`
-differential checks (skips cleanly if `evm` absent), the dash scan (0 U+2013
-or U+2014 outside `design/DESIGN.md`), review regressions, domain regressions
-(`build/fronttool`) and path regressions (`build/pathtool`), with 0 failures.
+`build/storetool`, `build/modeltool`, `build/fmttool`, `build/mcptool`,
+`build/checkerhashtool`, `build/checker_hash.h` and `build/probe/sqlite-probe`
+with TinyCC (`-std=c99 -Wall -Werror`), runs Clang syntax and warning checks
+(`-std=c99 -Wall -Wextra -Wswitch-enum -Werror`) across all fourteen targets,
+and runs `test/gate.sh`, `test/review.sh`, `build/fronttool` and
+`build/pathtool`. Counts: 34 examples (0 failed), 16 parse refusals, 147 check
+refusals, 8 kit-only refusals, 1 time hint, 130 evals, 1 build check, 34 IR
+lowerings, 7 IR refusals, 2 golden IR lowerings, 3 notrap module checks, 10
+notrap bad rows (including unguarded `div_u`/`rem_u` and `i64.div_s` `0x7F`),
+13 ESM bad rows, 12 spine evals, 37 validated and `notraptool`-clean Wasm
+modules (with explicit `--wasm` byte-identical to `-o`), 37 `esmtool`-clean
+and no-`throw` ESM modules (with Flag ABI shape verified), 37 `rvtool --check`
+valid RV64IM ELF64 modules, 3842 four-way differential cases (`langc eval` ==
+Wasm == ESM == RISC-V) with 0 mismatches, 0 traps and 0 throws, 14 `zkcore`
+rewrite-core checks, 7 `--riscv` IR refusal checks (no output file created),
+2 deterministic ELF64 byte pins (`natops.elf`, `algebra.elf`), 71 RISC-V bad
+rows (63 mutated ELF rows in `test/rvcheck/expect.txt` plus 8 CLI/file rows),
+28 in-process + 2 `--cli` `build/rvchecktool` rows, the SQLite `3.54.1` probe
+(`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), 29 store checks
+(all S3 to S7 checks, 143 `build/modeltool` checks with 0 failed, and R1
+static scans over `src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c`,
+`src/base/keccak.c`, `src/fmt.c`, `src/check_json.c`, `src/jsonin.c` and
+`src/mcp.c`), 8 EVM CLI refusals and refused-build output-preservation checks,
+2 EVM creation-hex byte pins (0 mismatches), 54 in-process EVM suite checks,
+42 EVM bad bytecode and hex rows (36 in-process + 6 CLI `verify`), 21 EVM
+`txn/v1` `calldata` and integration checks (two live multi-repoint
+`graft-lang/txn/v1` documents plus 3 `calldata` refusals), 10 Constantinople
+geth `evm` differential checks (skips cleanly if `evm` absent), `build/fmttool
+unit` ok and `fixed` across 35 files (`domain/domain.lang` + 34 examples, 0
+skipped, 0 diffs), 16 `fmt` CLI checks (stdout, `--check` fixed point and
+`FMT_DIFF`, `add` DB hash invariance on `laws-s6.lang` and `orbit.lang`, 8
+refusal/usage rows), 48 `check --json` checks (all 34 examples, `laws-s6.lang`
+exact `74/74/36` pin, 8 refusal/IO rows covering `LEX_CHAR`, `PARSE_EXPECT`,
+`REFUSE_AXIOM`, `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`, `TYPE_MISMATCH` and
+`IO`, 4 `USAGE` rows, and 56-code hint completeness with 0 missing),
+`build/mcptool unit` ok and `serve` (45 requests, 23 tool calls, 23 error
+checks, DB SHA-256 read-only invariance) plus 5 `mcp` CLI refusal checks, the
+dash scan (0 U+2013 or U+2014 outside `design/DESIGN.md`), review regressions,
+domain regressions (`build/fronttool`) and path regressions (`build/pathtool`),
+with 0 failures.
 
-The S9 slice (`Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4` all (a), R1) adds the
+The S10 slice (`Q-S10-1` to `Q-S10-4` all (a), A1, R1) adds the M3 agent CLI
+surface outside `CHECKER_FILES` (leaving `CHECKER_HASH` unchanged):
+`src/fmt.{h,c}` (canonical AST printer with iterative left-spine output,
+minimal parens L0 to L5, merged binders/fields, comment stripping and isolated
+scratch-arena AST round-trip self-verification) wired to `langc [--kit] fmt
+[--check] PROG`; `src/check_json.{h,c}` and `docs/CHECK-JSON.md`
+(`graft-check-v1` schema with `parsed`/`typed`/`laws` counts, `line`/`col`
+recovery, 56-code strictly sorted hint table plus fallback, stderr kept) wired
+to `langc [--kit] check --json PROG`; `src/jsonin.{h,c}` (strict integer-only
+RFC 8259 parser, depth 32, duplicate-key and UTF-8 refusal) and `src/mcp.{h,c}`
+(read-only stdio NDJSON JSON-RPC 2.0 server, `SIGPIPE` ignored, default
+`graft.db`, `DB_OPEN_READ` per call, 1 MiB line/source cap, 64 MiB arena, 16
+MiB query cap, MCP `2025-11-25`..`2024-11-05`, 7 read-only tools) wired to
+`langc [--kit] [--db DB] mcp`; and `test/fmttool.c` (`build/fmttool`) plus
+`test/mcptool.c` (`build/mcptool`) integrated into `Makefile` (14 Clang
+targets) and `test/gate.sh` with extended R1 static scans.
+
+The S9 slice (`617497b`, `Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4` all (a), R1) adds the
 chain-agnostic Constantinople EVM anchor proof-form backend `src/evm.{c,h}`
 and `src/base/keccak.{c,h}` (two-pass assembler, 493-byte creation image with
 runtime offset 82 and 411-byte runtime, slots 0..2 for root/owner/count, name

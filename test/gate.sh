@@ -1629,6 +1629,239 @@ else
   echo "evm geth differential: skipped (evm not on PATH)"
 fi
 
+# S10: M3 agent CLI (langc fmt, langc check --json, langc mcp; Q-S10-1 to Q-S10-4).
+# R1 static scan over src/fmt.c, src/check_json.c, src/jsonin.c, src/mcp.c.
+if rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+    src/fmt.c src/check_json.c src/jsonin.c src/mcp.c >/dev/null; then
+  echo "FAIL s10 R1 static scan: banned call or float/double in S10 agent sources"
+  fail=$((fail + 1))
+fi
+
+# U1 + U4: fmttool unit and fixed-point across domain + all 34 examples.
+status=0
+fmt_unit_out=$(build/fmttool unit 2>&1) || status=$?
+if [ "$status" -ne 0 ] || [ "$fmt_unit_out" != "fmttool unit: ok" ]; then
+  echo "FAIL fmttool unit: rc=$status out=$fmt_unit_out"
+  fail=$((fail + 1))
+fi
+
+status=0
+fmt_fix_out=$(build/fmttool fixed domain/domain.lang examples/*.lang 2>&1) || status=$?
+if [ "$status" -ne 0 ] || ! printf '%s\n' "$fmt_fix_out" | rg -q '^[0-9]+ files / 0 skipped / 0 diffs$'; then
+  echo "FAIL fmttool fixed: rc=$status out=$fmt_fix_out"
+  fail=$((fail + 1))
+fi
+echo "fmt fixed: $fmt_fix_out"
+
+# U1 CLI checks: fmt stdout, --check fixed point and FMT_DIFF, add hash invariance, refusals.
+fmt_cli=0
+mkdir -p "$tmp/s10-fmt"
+for fprog in examples/laws-s6.lang examples/orbit.lang; do
+  fbase=${fprog#examples/}
+  status=0
+  build/langc fmt "$fprog" >"$tmp/s10-fmt/$fbase" 2>"$tmp/s10-fmt.err" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$tmp/s10-fmt.err" ]; then
+    echo "FAIL fmt cli $fprog: rc=$status err=$(cat "$tmp/s10-fmt.err")"
+    fail=$((fail + 1))
+  fi
+  fmt_cli=$((fmt_cli + 1))
+
+  status=0
+  build/langc fmt --check "$tmp/s10-fmt/$fbase" >"$tmp/s10-fc.out" 2>"$tmp/s10-fc.err" || status=$?
+  if [ "$status" -ne 0 ] || [ -s "$tmp/s10-fc.out" ] || [ -s "$tmp/s10-fc.err" ]; then
+    echo "FAIL fmt --check canonical $fprog: rc=$status"
+    fail=$((fail + 1))
+  fi
+  fmt_cli=$((fmt_cli + 1))
+
+  status=0
+  build/langc fmt --check "$fprog" >"$tmp/s10-fd.out" 2>"$tmp/s10-fd.err" || status=$?
+  first=$(head -n 1 "$tmp/s10-fd.err")
+  case "$status:$first" in
+    "1:langc: FMT_DIFF: "*) ;;
+    *) echo "FAIL fmt --check diff $fprog: rc=$status err=$first"; fail=$((fail + 1)) ;;
+  esac
+  fmt_cli=$((fmt_cli + 1))
+
+  # DB add hash invariance: original vs formatted source produce identical root_hash.
+  rm -f "$tmp/s10-orig.db" "$tmp/s10-can.db"
+  build/langc add "$tmp/s10-orig.db" "$fprog" >/dev/null
+  build/langc add "$tmp/s10-can.db" "$tmp/s10-fmt/$fbase" >/dev/null
+  r_orig=$(build/langc query "$tmp/s10-orig.db" history | rg -o '"root":"[0-9a-f]{64}"')
+  r_can=$(build/langc query "$tmp/s10-can.db" history | rg -o '"root":"[0-9a-f]{64}"')
+  if [ -z "$r_orig" ] || [ "$r_orig" != "$r_can" ]; then
+    echo "FAIL fmt add hash invariance $fprog: orig=$r_orig can=$r_can"
+    fail=$((fail + 1))
+  fi
+  fmt_cli=$((fmt_cli + 1))
+done
+
+fmt_cli_refuse() {
+  _fcr_label="$1"
+  _fcr_rc="$2"
+  _fcr_code="$3"
+  shift 3
+  status=0
+  "$@" >"$tmp/fcr.out" 2>"$tmp/fcr.err" || status=$?
+  first=$(head -n 1 "$tmp/fcr.err")
+  case "$status:$first" in
+    "${_fcr_rc}:langc: ${_fcr_code}: "*) ;;
+    *) echo "FAIL fmt cli refusal $_fcr_label: want rc=$_fcr_rc $_fcr_code, got rc=$status: $first"; fail=$((fail + 1)) ;;
+  esac
+  fmt_cli=$((fmt_cli + 1))
+}
+printf 'def bad : Nat := $\n' >"$tmp/s10-lex.lang"
+printf 'def := 1\n' >"$tmp/s10-parse.lang"
+fmt_cli_refuse lex 1 LEX_CHAR build/langc fmt "$tmp/s10-lex.lang"
+fmt_cli_refuse parse 1 PARSE_EXPECT build/langc fmt "$tmp/s10-parse.lang"
+fmt_cli_refuse missing 2 IO build/langc fmt "$tmp/no-such-fmt.lang"
+fmt_cli_refuse check-no-file 2 USAGE build/langc fmt --check
+fmt_cli_refuse dup-check 2 USAGE build/langc fmt --check --check examples/orbit.lang
+fmt_cli_refuse check-after 2 USAGE build/langc fmt examples/orbit.lang --check
+fmt_cli_refuse inplace-refuse 2 USAGE build/langc fmt -i examples/orbit.lang
+fmt_cli_refuse check-on-other 2 USAGE build/langc check --check examples/orbit.lang
+echo "fmt cli checks: $fmt_cli checked"
+
+# U2: langc check --json positive across all 34 examples + refusals + IO + USAGE + hint completeness.
+cjson=0
+for prog in examples/*.lang; do
+  status=0
+  build/langc $(kit examples/kit.txt "${prog#examples/}") check --json "$prog" >"$tmp/cj.out" 2>"$tmp/cj.err" || status=$?
+  lines=$(wc -l <"$tmp/cj.out" | tr -d ' ')
+  if [ "$status" -ne 0 ] || [ -s "$tmp/cj.err" ] || [ "$lines" -ne 1 ] ||
+     ! rg -q '^\{"schema":"graft-check-v1","ok":true,"counts":\{"parsed":[0-9]+,"typed":[0-9]+,"laws":[0-9]+\},"diagnostics":\[\]\}$' "$tmp/cj.out"; then
+    echo "FAIL check --json $prog: rc=$status lines=$lines out=$(cat "$tmp/cj.out") err=$(cat "$tmp/cj.err")"
+    fail=$((fail + 1))
+  fi
+  cjson=$((cjson + 1))
+done
+
+# Pin exact counts on examples/laws-s6.lang.
+cj_laws=$(build/langc check --json examples/laws-s6.lang 2>"$tmp/cjl.err")
+if [ "$cj_laws" != '{"schema":"graft-check-v1","ok":true,"counts":{"parsed":74,"typed":74,"laws":36},"diagnostics":[]}' ] || [ -s "$tmp/cjl.err" ]; then
+  echo "FAIL check --json laws-s6 pin: got=$cj_laws"
+  fail=$((fail + 1))
+fi
+cjson=$((cjson + 1))
+
+# Refusal schema checks (lex, parse, check: axiom, cell, trap, type mismatch) + IO + USAGE.
+cj_refuse() {
+  _cjr_label="$1"
+  _cjr_rc="$2"
+  _cjr_code="$3"
+  _cjr_pat="$4"
+  shift 4
+  status=0
+  "$@" >"$tmp/cjr.out" 2>"$tmp/cjr.err" || status=$?
+  lines=$(wc -l <"$tmp/cjr.out" | tr -d ' ')
+  first=$(head -n 1 "$tmp/cjr.err")
+  if [ "$status" -ne "$_cjr_rc" ] || [ "$lines" -ne 1 ] ||
+     ! rg -q '^\{"schema":"graft-check-v1","ok":false,"counts":\{"parsed":[0-9]+,"typed":[0-9]+,"laws":[0-9]+\},"diagnostics":\[\{"code":"'"$_cjr_code"'","def":"[^"]*","line":[0-9]+,"col":[0-9]+,"message":".+","hint":".+"\}\]\}$' "$tmp/cjr.out" ||
+     ! rg -q -F "$_cjr_pat" "$tmp/cjr.out"; then
+    echo "FAIL check --json refusal $_cjr_label: rc=$status out=$(cat "$tmp/cjr.out") err=$first"
+    fail=$((fail + 1))
+  fi
+  case "$first" in
+    "langc: ${_cjr_code}: "*) ;;
+    *) echo "FAIL check --json stderr $_cjr_label: got=$first"; fail=$((fail + 1)) ;;
+  esac
+  cjson=$((cjson + 1))
+}
+printf 'def ok1 : Path Size sz0 sz0 := refl\ndef badTy : Size := termKind\n' >"$tmp/s10-ty.lang"
+cj_refuse lex 1 LEX_CHAR '"parsed":0,"typed":0,"laws":0' build/langc check --json "$tmp/s10-lex.lang"
+cj_refuse parse 1 PARSE_EXPECT '"line":1,"col":5,' build/langc check --json "$tmp/s10-parse.lang"
+cj_refuse axiom 1 REFUSE_AXIOM '"def":"postulatedEquiv","line":2,"col":1,' build/langc check --json test/check/s6-axiom-equiv.lang
+cj_refuse cell 1 REFUSE_CELL '"def":"xs","line":2,"col":1,' build/langc check --json test/check/guest-list.lang
+cj_refuse trap 1 REFUSE_TRAP '"def":"a","line":2,"col":1,' build/langc --kit check --json test/check/trap-add-over.lang
+cj_refuse law 1 PATH_END '"def":"badOnClaim","line":5,"col":1,' build/langc check --json test/check/s4-apply-l2-bad.lang
+cj_refuse mismatch 1 TYPE_MISMATCH '"parsed":2,"typed":1,"laws":1' build/langc check --json "$tmp/s10-ty.lang"
+cj_refuse io 2 IO '"def":"","line":0,"col":0,' build/langc check --json "$tmp/no-such-cj.lang"
+
+cj_usage() {
+  _cju_label="$1"
+  shift
+  status=0
+  "$@" >"$tmp/cju.out" 2>"$tmp/cju.err" || status=$?
+  first=$(head -n 1 "$tmp/cju.err")
+  case "$status:$first" in
+    "2:langc: USAGE: "*) ;;
+    *) echo "FAIL check --json usage $_cju_label: rc=$status err=$first"; fail=$((fail + 1)) ;;
+  esac
+  if [ -s "$tmp/cju.out" ]; then
+    echo "FAIL check --json usage $_cju_label: stdout not empty"
+    fail=$((fail + 1))
+  fi
+  cjson=$((cjson + 1))
+}
+cj_usage no-file build/langc check --json
+cj_usage dup-json build/langc check --json --json examples/orbit.lang
+cj_usage trailing-json build/langc check examples/orbit.lang --json
+cj_usage other-cmd build/langc ir --json examples/orbit.lang
+
+# Hint-table completeness across every literal diagnostic code in src/.
+all_codes=$(rg --no-filename -o '(diag_fail|FAIL)\([^"]*"([A-Z][A-Z0-9_]*)"' -r '$2' src | sort -u)
+status=0
+# shellcheck disable=SC2086
+hints_out=$(build/fmttool hints $all_codes 2>&1) || status=$?
+if [ "$status" -ne 0 ] || ! printf '%s\n' "$hints_out" | rg -q '^hints: [0-9]+ checked / 0 missing$'; then
+  echo "FAIL hint completeness: rc=$status out=$hints_out"
+  fail=$((fail + 1))
+fi
+cjson=$((cjson + 1))
+echo "check --json: $cjson checked ($hints_out)"
+
+# U3 + U4: mcptool unit, live stdio serve + DB read-only shasum invariance, CLI refusals.
+status=0
+mcp_unit_out=$(build/mcptool unit 2>&1) || status=$?
+if [ "$status" -ne 0 ] || [ "$mcp_unit_out" != "mcptool unit: ok" ]; then
+  echo "FAIL mcptool unit: rc=$status out=$mcp_unit_out"
+  fail=$((fail + 1))
+fi
+
+mkdir -p "$tmp/s10-mcp"
+cat >"$tmp/s10-mcp/sample.lang" <<'EOF'
+def Bit : Type 0 := Kind
+def pick : Bit -> Size -> Size -> Size := fun (b : Bit) (x y : Size) => fold x y x b
+def swap : Bit -> Bit := fun (b : Bit) => fold typeKind testKind termKind b
+def a1 : Size := sz0
+def a2 : Size := a1
+def a3 : Size := a2
+def f2 : Size -> Size := fun (x : Size) => a3
+EOF
+build/langc add "$tmp/s10-mcp.db" "$tmp/s10-mcp/sample.lang" >/dev/null
+mcp_sha_before=$(shasum -a 256 "$tmp/s10-mcp.db" | awk '{ print $1 }')
+status=0
+mcp_serve_out=$(build/mcptool serve build/langc "$tmp/s10-mcp.db" "$tmp/s10-mcp-missing.db" 2>&1) || status=$?
+mcp_sha_after=$(shasum -a 256 "$tmp/s10-mcp.db" | awk '{ print $1 }')
+if [ "$status" -ne 0 ] || ! printf '%s\n' "$mcp_serve_out" | rg -q '^mcp: [0-9]+ requests / [0-9]+ tool calls / [0-9]+ error checks$'; then
+  echo "FAIL mcptool serve: rc=$status out=$mcp_serve_out"
+  fail=$((fail + 1))
+fi
+if [ "$mcp_sha_before" != "$mcp_sha_after" ]; then
+  echo "FAIL mcp db mutated: before=$mcp_sha_before after=$mcp_sha_after"
+  fail=$((fail + 1))
+fi
+
+mcp_cli=0
+mcp_usage() {
+  _mu_label="$1"
+  shift
+  status=0
+  "$@" >"$tmp/mu.out" 2>"$tmp/mu.err" || status=$?
+  first=$(head -n 1 "$tmp/mu.err")
+  case "$status:$first" in
+    "2:langc: USAGE: "*) ;;
+    *) echo "FAIL mcp cli usage $_mu_label: rc=$status err=$first"; fail=$((fail + 1)) ;;
+  esac
+  mcp_cli=$((mcp_cli + 1))
+}
+mcp_usage db-no-path build/langc --db
+mcp_usage db-non-mcp build/langc --db "$tmp/s10-mcp.db" check examples/orbit.lang
+mcp_usage dup-db build/langc --db "$tmp/s10-mcp.db" --db "$tmp/s10-mcp.db" mcp
+mcp_usage dup-kit build/langc --kit --kit mcp
+mcp_usage extra-arg build/langc mcp extra
+echo "$mcp_serve_out; cli refusals: $mcp_cli checked"
+
 rm -rf "$tmp"
 
 if rg -n -g '!design/DESIGN.md' '\x{2013}|\x{2014}' . >/dev/null; then

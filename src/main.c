@@ -11,22 +11,25 @@
 #include <unistd.h>
 
 #include "checker_hash.h"
+#include "check_json.h"
 #include "db/db.h"
 #include "db/export.h"
 #include "db/query.h"
 #include "db/store.h"
 #include "db/txn.h"
 #include "esm.h"
+#include "evm.h"
+#include "fmt.h"
 #include "front/check.h"
 #include "front/front.h"
 #include "front/lexer.h"
 #include "front/lower.h"
+#include "mcp.h"
 #include "model/apply.h"
 #include "model/bind.h"
 #include "model/embed.h"
 #include "model/model.h"
 #include "model/rewrite.h"
-#include "evm.h"
 #include "riscv.h"
 #include "target.h"
 
@@ -45,6 +48,8 @@ typedef enum {
   CMD_APPLY,
   CMD_REWRITE,
   CMD_APPLY_TXN,
+  CMD_FMT,
+  CMD_MCP,
 } Command;
 
 /* S7/S8 build targets (Q-S7-1 (a), Q-S8-1 (a)). BUILD_WASM is 0, so the memset
@@ -90,6 +95,9 @@ typedef struct {
   const char *apply_template;
   /* S7 JSON transaction path (M4, Q-S7-3 (a)). */
   const char *txn_path;
+  /* S10 agent CLI flags (Q-S10-1 (a), Q-S10-2 (a)). */
+  int fmt_check;
+  int json;
 } Options;
 
 static const struct {
@@ -108,10 +116,14 @@ static const struct {
   {"apply", CMD_APPLY},
   {"rewrite", CMD_REWRITE},
   {"apply-txn", CMD_APPLY_TXN},
+  {"fmt", CMD_FMT},
+  {"mcp", CMD_MCP},
 };
 
 static int usage(FILE *err) {
-  fputs("usage: langc [--kit] check PROG\n"
+  fputs("usage: langc [--kit] check [--json] PROG\n"
+        "       langc [--kit] fmt [--check] PROG\n"
+        "       langc [--kit] [--db DB] mcp\n"
         "       langc [--kit] eval [--db DB [--embed-model ID] [--embed-template PATH]] PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
@@ -123,7 +135,8 @@ static int usage(FILE *err) {
         "       langc [--kit] apply --url URL --orig FILE --snippet FILE --phi-off N --phi-len N [--model ID] [--template PATH]\n"
         "       langc [--kit] rewrite DB FILE --query NAME --k N [--apply-url URL] [--apply-model ID] [--apply-template PATH] [--embed-url URL] [--embed-model ID] [--embed-template PATH] [--txn OUT]\n"
         "       langc [--kit] apply-txn DB TXN\n"
-        "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
+        "--kit: the kit mode, the trusted test scope of the kit gate\n"
+        "--db: the codebase database for mcp (default graft.db)\n", err);
   return 2;
 }
 
@@ -301,13 +314,89 @@ static int parse_rewrite_options(int argc, char **argv, Options *opt, Diag *diag
   return 1;
 }
 
+static int is_prefix_flag(const char *arg) {
+  return strcmp(arg, "--kit") == 0 || strcmp(arg, "--db") == 0;
+}
+
 static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int pos = 1;
+  int has_kit = 0;
+  int has_db = 0;
   memset(opt, 0, sizeof *opt);
-  if (argc < 3 || !find_command(argv[1], &opt->command)) {
+  opt->mode = CHECK_GUEST;
+  while (pos < argc && is_prefix_flag(argv[pos])) {
+    if (strcmp(argv[pos], "--kit") == 0) {
+      if (has_kit) return diag_fail(diag, "USAGE", NULL, "duplicate --kit");
+      has_kit = 1;
+      opt->mode = CHECK_KIT;
+      pos++;
+      continue;
+    }
+    if (strcmp(argv[pos], "--db") == 0) {
+      if (has_db) return diag_fail(diag, "USAGE", NULL, "duplicate --db");
+      if (pos + 1 >= argc || is_prefix_flag(argv[pos + 1]) || argv[pos + 1][0] == '\0') {
+        return diag_fail(diag, "USAGE", NULL, "--db needs a path");
+      }
+      has_db = 1;
+      opt->db_path = argv[pos + 1];
+      pos += 2;
+      continue;
+    }
+  }
+  argc -= pos - 1;
+  argv += pos - 1;
+  if (argc < 2 || !find_command(argv[1], &opt->command)) {
     return diag_fail(diag, "USAGE", NULL, "expected a command and arguments");
   }
+  if (has_db && opt->command != CMD_MCP) {
+    return diag_fail(diag, "USAGE", NULL, "prefix --db is valid only with mcp");
+  }
+  if (opt->command != CMD_MCP && argc < 3) {
+    return diag_fail(diag, "USAGE", NULL, "expected a command and arguments");
+  }
+  for (int i = 2; i < argc; i++) {
+    if (opt->command != CMD_CHECK && strcmp(argv[i], "--json") == 0) {
+      return diag_fail(diag, "USAGE", NULL, "--json is valid only with check");
+    }
+    if (opt->command != CMD_FMT && strcmp(argv[i], "--check") == 0) {
+      return diag_fail(diag, "USAGE", NULL, "--check is valid only with fmt");
+    }
+  }
   switch (opt->command) {
+    case CMD_MCP:
+      return argc == 2 ? 1 : diag_fail(diag, "USAGE", NULL, "mcp takes no positional arguments");
+    case CMD_FMT:
+      if (strcmp(argv[2], "--check") == 0) {
+        for (int i = 3; i < argc; i++) {
+          if (strcmp(argv[i], "--check") == 0) {
+            return diag_fail(diag, "USAGE", NULL, "duplicate --check");
+          }
+        }
+        if (argc < 4) return diag_fail(diag, "USAGE", NULL, "fmt --check needs a program path");
+        if (argc > 4) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        opt->fmt_check = 1;
+        opt->prog_path = argv[3];
+        return 1;
+      }
+      if (argc != 3) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+      opt->prog_path = argv[2];
+      return 1;
     case CMD_CHECK:
+      if (strcmp(argv[2], "--json") == 0) {
+        for (int i = 3; i < argc; i++) {
+          if (strcmp(argv[i], "--json") == 0) {
+            return diag_fail(diag, "USAGE", NULL, "duplicate --json");
+          }
+        }
+        if (argc < 4) return diag_fail(diag, "USAGE", NULL, "check --json needs a program path");
+        if (argc > 4) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        opt->json = 1;
+        opt->prog_path = argv[3];
+        return 1;
+      }
+      if (argc != 3) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+      opt->prog_path = argv[2];
+      return 1;
     case CMD_IR:
     case CMD_ABI:
       opt->prog_path = argv[2];
@@ -840,6 +929,8 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_APPLY:
     case CMD_REWRITE:
     case CMD_APPLY_TXN:
+    case CMD_FMT:
+    case CMD_MCP:
       break;
   }
   switch (opt->target) {
@@ -880,7 +971,51 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       return rewrite_command(opt, arena, diag);
     case CMD_APPLY_TXN:
       return apply_txn_command(opt, arena, diag);
+    case CMD_MCP: {
+      McpConfig cfg;
+      cfg.db_path = opt->db_path != NULL ? opt->db_path : "graft.db";
+      cfg.mode = opt->mode;
+      signal(SIGPIPE, SIG_IGN);
+      return mcp_serve(&cfg, stdin, stdout);
+    }
+    case CMD_FMT: {
+      FmtBuf out;
+      if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+      if (!fmt_source(arena, opt->prog_path, text, len, &out, diag)) return 1;
+      if (opt->fmt_check) {
+        if (out.len == len && (len == 0u || memcmp(out.data, text, len) == 0)) return 0;
+        diag_fail(diag, "FMT_DIFF", NULL, "%s is not in the canonical form", opt->prog_path);
+        return 1;
+      }
+      if ((out.len > 0u && fwrite(out.data, 1u, out.len, stdout) != out.len) || fflush(stdout) != 0) {
+        return diag_fail(diag, "IO", NULL, "cannot write formatted output") + 2;
+      }
+      return 0;
+    }
     case CMD_CHECK:
+      if (opt->json) {
+        FmtBuf out;
+        int rc;
+        if (!read_source(arena, opt->prog_path, &text, &len, diag)) {
+          CheckCounts zero = {0u, 0u, 0u};
+          fmt_buf_init(&out, arena);
+          check_json_line(&out, 0, &zero, diag, NULL);
+          if (!out.failed && ((out.len > 0u && fwrite(out.data, 1u, out.len, stdout) != out.len) || fflush(stdout) != 0)) {
+            return 2;
+          }
+          return 2;
+        }
+        rc = check_json_run(arena, opt->mode, opt->prog_path, text, len, &out, diag);
+        if (out.failed) {
+          diag_fail(diag, "OOM", NULL, "out of memory");
+          return 1;
+        }
+        if ((out.len > 0u && fwrite(out.data, 1u, out.len, stdout) != out.len) || fflush(stdout) != 0) {
+          return diag_fail(diag, "IO", NULL, "cannot write check json") + 2;
+        }
+        return rc;
+      }
+      break;
     case CMD_EVAL:
     case CMD_IR:
     case CMD_ABI:
@@ -906,6 +1041,8 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_APPLY:
     case CMD_REWRITE:
     case CMD_APPLY_TXN:
+    case CMD_FMT:
+    case CMD_MCP:
       break;
   }
   return run_target(opt, &machine, diag);
@@ -915,12 +1052,10 @@ int main(int argc, char **argv) {
   Diag diag;
   diag_init(&diag);
   Options opt;
-  int kit = argc > 1 && strcmp(argv[1], "--kit") == 0;
-  if (!parse_options(argc - kit, argv + kit, &opt, &diag)) {
+  if (!parse_options(argc, argv, &opt, &diag)) {
     diag_print(&diag, stderr);
     return usage(stderr);
   }
-  opt.mode = kit ? CHECK_KIT : CHECK_GUEST;
   Arena arena;
   arena_init(&arena, ARENA_LIMIT_BYTES);
   int status = run(&opt, &arena, &diag);

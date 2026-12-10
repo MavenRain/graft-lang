@@ -283,6 +283,49 @@ and ruled Q-S9-1 to Q-S9-4 on 2026-12-10 (S9 STEP 1, one dialog).
   `anchor` calldata, suite rows, bad bytecode rows and byte pins. Optional
   geth `evm` differential testing skips cleanly when `evm` is absent.
 
+### The S10 rulings
+
+The USER accepted S9 commit `617497b` (tree `0a48c7f9`) as the S10 baseline,
+and ruled Q-S10-1 to Q-S10-4 on 2026-12-10 (S10 STEP 1, one dialog).
+
+- Q-S10-1 (a). `langc fmt` basis, CLI form and comment policy. `langc [--kit]
+  fmt [--check] PROG` implements an AST canonical printer (`src/fmt.{h,c}`,
+  `notary-lang` precedent): iterative left-spine printing with minimal
+  parentheses (precedence levels L0 to L5), merged binder and field runs,
+  stripping `--` comments, working on unchecked source, and verifying the AST
+  round-trip (`FMT_INTERNAL` on mismatch). Default writes canonical text to
+  stdout; `--check` exits 0 when byte-equal or 1 with `FMT_DIFF` without
+  modifying disk; no `-i` flag. M1 embedding keeps `export_def_canonical` and
+  `code_value_norm_hash`; the gate checks `add` database hash invariance.
+- Q-S10-2 (a). `langc check --json` schema, counts, locations and
+  `CHECKER_FILES` stability. `langc [--kit] check --json PROG`
+  (`src/check_json.{h,c}`, `docs/CHECK-JSON.md`) emits one `graft-check-v1`
+  JSON line (`schema`, `ok`, `counts:{parsed,typed,laws}`,
+  `diagnostics:[{code,def,line,col,message,hint}]`) to stdout and keeps standard
+  stderr diagnostics (exit 0 ok, 1 refusal, 2 IO with JSON or `USAGE` without
+  JSON). Law counts (`Path`/`PathP`/`Trunc1` codomain after Pi binders) and
+  `line`/`col` recovery (lex/parse `source:line:col:` prefix, or `Decl`
+  lookup via `diag.def` in `DeclList`, else 0) stay in `src/check_json.c` so
+  `src/front/*` and `CHECKER_HASH` remain untouched. A strictly sorted 56-row
+  static hint table plus fallback covers every emitted diagnostic code.
+- Q-S10-3 (a). `langc mcp` CLI, framing, DB access and tool roster. `langc
+  [--kit] [--db DB] mcp` (`src/jsonin.{h,c}`, `src/mcp.{h,c}`) runs a
+  read-only stdio newline-delimited JSON-RPC 2.0 server (`SIGPIPE` ignored;
+  default DB `graft.db`, opened `DB_OPEN_READ` per call, zero disk writes,
+  zero network or model calls). Strict integer-only RFC 8259 parser with caps
+  (1 MiB line/source, depth 32, 64 MiB per-request arena, 16 MiB query output
+  cap), MCP protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26` and
+  `2024-11-05`, methods `initialize`, `notifications/initialized`, `ping`,
+  `tools/list` and `tools/call`, exposing 7 read-only tools (`check`, `fmt`,
+  `query` with optional `arg` for `history`, `callers`, `dependents`, `type`,
+  `find_by_signature`).
+- Q-S10-4 (a). S10 test harnesses and R1 static scan scope. Add separate
+  `build/fmttool` (`test/fmttool.c`) and `build/mcptool` (`test/mcptool.c`)
+  binaries alongside `test/gate.sh` rows for `fmt`, `check --json`, hint-table
+  completeness and `mcp` (including DB SHA-256 read-only invariance), and
+  extend R1 static scans to `src/fmt.c`, `src/check_json.c`, `src/jsonin.c`
+  and `src/mcp.c`.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -520,13 +563,16 @@ Lean 4 export.
 
 ## 9. The agent surface (A1)
 
+Slice S10 implements the first three M3 agent CLI deliverables (`Q-S10-1` to
+`Q-S10-4` all (a)); S11 and S12 complete docs, token comparison and manifests.
+
 | Item | Place |
 |---|---|
-| One canonical form per operation, `langc fmt` | `src/fmt.c`; fixed point on each example; `embed` input |
-| `langc check --json` with fix hints and counts (parsed, typed, laws discharged) | `src/main.c`, `docs/CHECK-JSON.md` |
-| Database queries for agents (`callers`, `dependents`, `type`, `find-by-signature`, `name`, `hash`, `refs`, `history`) | `langc query`, also as MCP tools |
-| `SKILL.md` with 3 to 5 graded examples | `SKILL.md` |
-| `langc mcp`, an MCP server in C | `src/mcp.c` (stdio JSON-RPC) |
+| One canonical form per operation, `langc fmt` | `src/fmt.{h,c}` (S10); `langc [--kit] fmt [--check] PROG`, fixed point on all 35 domain + example files, AST round-trip self-check, `add` hash invariance |
+| `langc check --json` with fix hints and counts (parsed, typed, laws discharged) | `src/check_json.{h,c}`, `src/main.c`, `docs/CHECK-JSON.md` (S10); `graft-check-v1` schema with `line`/`col` and 56-code sorted hint table, `CHECKER_HASH` untouched |
+| Database queries for agents (`callers`, `dependents`, `type`, `find-by-signature`, `name`, `hash`, `refs`, `history`) | `langc query` (S3), also exposed read-only in `langc mcp` (S10) |
+| `SKILL.md` with 3 to 5 graded examples | `SKILL.md` (S11) |
+| `langc mcp`, an MCP server in C | `src/jsonin.{h,c}`, `src/mcp.{h,c}` (S10); read-only stdio NDJSON JSON-RPC 2.0, `langc [--kit] [--db DB] mcp`, 7 read-only tools |
 | `AGENTS.md` and the README table of when to use the language | `AGENTS.md`, `README.md` (drafts in S0) |
 | Token-count comparison against Python and Rust | `docs/TOKENS.md` |
 | MCP registry entry, OpenAPI description, price in the 402 response | `server.json`, `docs/openapi.yaml` |
@@ -810,3 +856,40 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   in-process verifier + subset interpreter + `calldata TXN` always running in
   `make check`, and optional geth `evm` differential skipping cleanly when
   absent. (b) Shanghai `PUSH0` baseline, or external geth `evm` only.
+- Q-S10-1. RULED 2026-12-10 (USER): (a).
+  (section 9, `langc fmt` basis, CLI form and comment policy). (a) AST
+  canonical printer (`src/fmt.{h,c}`, `notary-lang` precedent): `langc [--kit]
+  fmt [--check] PROG` (stdout default, `--check` exits 0/1 `FMT_DIFF` without
+  modifying disk, no `-i`), iterative left-spine printing with minimal parens
+  and merged binders, strips `--` comments, works on unchecked source, verifies
+  AST round-trip (`FMT_INTERNAL`), M1 embed keeps `export_def_canonical` and
+  gate verifies `add` hash invariance. (b) Preserve top-level comments with
+  100-col wrap (`bylaw-lang` precedent). (c) Checked-Core printer aligned with
+  `export_text` plus `-i`.
+- Q-S10-2. RULED 2026-12-10 (USER): (a).
+  (section 9, `langc check --json` schema, counts, locations and
+  `CHECKER_HASH`). (a) Schema `graft-check-v1`: `langc [--kit] check --json
+  PROG` emits `{schema, ok, counts:{parsed,typed,laws},
+  diagnostics:[{code,def,line,col,message,hint}]}` to stdout and keeps standard
+  stderr diagnostics (exit 0 ok, 1 refusal, 2 IO with JSON or `USAGE` without
+  JSON); compute `laws` (`Path`/`PathP`/`Trunc1` codomain after Pi) and recover
+  `line`/`col` from lex/parse messages or `DeclList` in `src/check_json.c` so
+  `src/front/*` and `CHECKER_HASH` stay untouched. (b) Omit `line`/`col`
+  fields. (c) RFC 8785 silent-stderr schema and modify `src/front/base.h`
+  (moves `CHECKER_HASH`).
+- Q-S10-3. RULED 2026-12-10 (USER): (a).
+  (section 9, `langc mcp` CLI, framing, DB access and tool roster). (a)
+  Read-only stdio NDJSON JSON-RPC 2.0 server: `langc [--kit] [--db DB] mcp`
+  (default `graft.db`, `DB_OPEN_READ` per call, zero writes, zero network/model
+  calls, `SIGPIPE` ignored; 1 MiB line/source cap, depth 32, 64 MiB arena, 16
+  MiB query cap; MCP `2025-11-25`..`2024-11-05`; `initialize`,
+  `notifications/initialized`, `ping`, `tools/list`, `tools/call`; 7 read-only
+  tools: `check`, `fmt`, `query` with optional `arg` for `history`, `callers`,
+  `dependents`, `type`, `find_by_signature`). (b) Add an 8th read-only `eval`
+  tool. (c) Add mutating DB tools and `Content-Length` framing.
+- Q-S10-4. RULED 2026-12-10 (USER): (a).
+  (section 9, S10 test harnesses and R1 static scan scope). (a) Separate
+  `build/fmttool` and `build/mcptool`, `test/gate.sh` rows for `check --json`
+  and hint-table completeness, and R1 static scans extended to `src/fmt.c`,
+  `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`. (b) Single combined
+  `build/agenttool` binary.
