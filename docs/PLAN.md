@@ -238,6 +238,51 @@ ruled Q-S8-1 to Q-S8-4 on 2026-12-10 (S8 STEP 1, one dialog).
   SHA-256 / 768-vector zkVM guest is deferred until IR bitwise operations and
   indexed arrays exist.
 
+### The S9 rulings
+
+The USER accepted S8 commit `cba72f3` (tree `63901bec`) as the S9 baseline,
+and ruled Q-S9-1 to Q-S9-4 on 2026-12-10 (S9 STEP 1, one dialog).
+
+- Q-S9-1 (a). `--evm` CLI and output. `langc [--kit] build PROG --evm -o OUT`.
+  `PROG` checks and lowers as for the other targets. `OUT` holds the fixed
+  anchor creation code as lowercase hex plus one trailing newline, written via
+  a sibling temporary file (`.graft-evm.XXXXXX`) and rename so a refused build
+  keeps any existing file at `OUT`. Combining `--evm` with `--wasm`, `--esm`,
+  `--riscv`, `--runtime` or `--txn` fails with a typed `USAGE` fault (exit 2).
+  The deployer appends the 32-byte genesis root after the creation code as the
+  constructor argument.
+- Q-S9-2 (a). Anchor state, writer and storage slots. Slot 0 holds the current
+  codebase root hash, slot 1 holds the owner address (deployer `CALLER`), slot
+  2 holds the anchor count, and the name map stores the latest new hash at
+  slot `keccak256(key . uint256(3))`, where `key =
+  SHA-256("graft-lang/name/v1\0" || be64(|ns|) || ns || be64(|name|) || name)`
+  computed off-chain. Writes are owner-only with compare-and-swap on slot 0
+  (`base == slot 0`) and no per-name `old` check. Each anchor emits
+  `LOG2(topic0 = keccak256("Anchored(bytes32,bytes32,uint256)"), topic1 =
+  post)` with 64 bytes of data (`base || new count`).
+- Q-S9-3 (a). Strict ABI and total error encoding. `anchor(bytes32,bytes32,
+  bytes32[3][])` requires calldata `sel || base || post || 0x60 || n || n x
+  (key, old, new)` with `1 <= n <= 64`, word at byte 68 equal to `0x60`, and
+  `CALLDATASIZE == 132 + 96 * n`, returning empty (`STOP`). Views `root()`,
+  `count()` and `owner()` require `CALLDATASIZE == 4`; `nameHash(bytes32)`
+  requires `CALLDATASIZE == 36`. Every refusal in constructor or runtime
+  reverts with 36 bytes `sel(GraftError(uint256)) || uint256(code)`: 1 unknown
+  selector (or `CALLDATASIZE < 4`), 2 bad calldata (or bad constructor
+  argument size), 3 non-zero callvalue, 4 caller is not owner, 5 stale root.
+  Check order in `anchor`: callvalue (3), selector (1), calldata (2), owner
+  (4), stale root (5).
+- Q-S9-4 (a). Opcode allowlist, static jumps and execution suite. Closed
+  Constantinople-level opcode allowlist (no `PUSH0`, `INVALID`, `SELFDESTRUCT`,
+  `DELEGATECALL`, `CALL`, `CALLCODE`, `STATICCALL`, `CREATE`, `CREATE2`,
+  `TLOAD`, `TSTORE` or `MCOPY`). Every `JUMP` and `JUMPI` directly follows a
+  `PUSH2` targeting a `JUMPDEST` at an instruction boundary in the same region
+  (constructor or runtime), with EIP-170 (24576 runtime) and EIP-3860 (49152
+  initcode) size bounds. `build/evmtool` implements the independent verifier,
+  an in-process subset interpreter (step cap, memory cap, no gas model) that
+  always runs in `make check`, `calldata TXN` encoding `graft-lang/txn/v1` to
+  `anchor` calldata, suite rows, bad bytecode rows and byte pins. Optional
+  geth `evm` differential testing skips cleanly when `evm` is absent.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -269,7 +314,7 @@ slice that adds the target or the operation rules its row):
 | E-4 | Model absence, transport failure or invalid apply output | Under M1, `embed` reads stored vectors and makes no run-time model call. Under M2 and M7, transport errors are values and a bad candidate falls back to the deterministic splice filler. |
 | E-5 | Floating-point NaN, infinity or target rounding drift in `Vec` and `sim` | Under M3, `Vec` uses 768 signed 16-bit fixed-point integers and `sim` uses exact 64-bit integer dot product. No target uses floating point. |
 | E-6 | A trap in the RISC-V zkVM guest | Lower from the same no-trap IR with no trapping div/rem and only the pinned zkVM I/O `ecall` syscalls. |
-| E-7 | Out-of-gas or invalid-opcode trap in EVM bytecode | Fixed-size anchor storage slots, static gas bound and total ABI error return data (`tcc-evm-anchor` precedent). |
+| E-7 | Out-of-gas or invalid-opcode trap in EVM bytecode | Fixed-size anchor storage slots (root, owner, count, `keccak256(key . 3)`), 1..64 repoint cap, closed Constantinople opcode allowlist with static `PUSH2` jumps and total `GraftError(uint256)` ABI revert data (`Q-S9-1` to `Q-S9-4` all (a)). |
 | E-8 | Out of memory or divergence | Structural recursion only; static bounds on `top_k` (Q-S1-5), model disk sizes (at most 3 GB each) and host memory buffers. |
 
 ## 3. The codebase database (R5, ruled)
@@ -461,8 +506,9 @@ Laws (draft, checked in S6):
 The seed kit accepted `langc build PROG -o OUT [--runtime]` for Wasm only.
 Slice S7 implements the three T1 run targets (`Q-S7-1` to `Q-S7-4` all (a));
 slice S8 implements the T2 RISC-V zkVM ELF proof form (`Q-S8-1` to `Q-S8-4` all
-(a)); slice S9 adds the T2 EVM anchor bytecode proof form. Not selected: Native
-C99 unit, Lean 4 export.
+(a)); slice S9 implements the T2 EVM anchor bytecode proof form (`Q-S9-1` to
+`Q-S9-4` all (a)), completing milestone M2. Not selected: Native C99 unit,
+Lean 4 export.
 
 | Group | Target | CLI flag | Form (T1, T2 and M6) | Gate row |
 |---|---|---|---|---|
@@ -470,7 +516,7 @@ C99 unit, Lean 4 export.
 | T1 | JS ES module | `build --esm -o OUT` | Port of `notary-lang` S5 emitter with `BigInt` words, matching `Flag` ABI, guarded `div`/`mod` and heap bounds, and zero `throw` | `esmtool` + `rg` no-`throw` scan; 13 bad rows; Node matches Wasm, RISC-V and eval on the grid |
 | T1 | JSON transaction | `rewrite ... --txn OUT` + `apply-txn DB TXN` | Deterministic `graft-lang/txn/v1` document emitted by dry-run `rewrite`; `apply-txn` parses totally, re-derives and commits atomically or rolls back | Schema, replay, idempotence, rollback and R1 static scans |
 | T2 | RISC-V zkVM ELF | `build --riscv -o OUT` | Static RV64IM ELF64 for SP1 v6.3.1 (six pinned syscalls, `GRAFT` `PT_NOTE`, 16-byte SHA-256 public-value commit epilogue, total DIV/0 = x, MOD/0 = 0, static heap); `examples/zkcore.lang` Nat-word rewrite core (hashing, `top_k`, fill boundary) + `test/ir/zkloop.lang` refusal (`Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4`) | `rvtool --check` allowlist + 4-way differential grid (3842 cases, 0 mismatches); 71 bad rows; 28 + 2 `rvchecktool` rows; 2 byte pins; R1 scan |
-| T2 | EVM bytecode | `--evm` | Contract anchoring codebase root hashes and name repoints on chain (`tcc-evm-anchor` precedent; shape ruled in Q-S1-8) | EVM test suite passes (skips cleanly if `evm` absent) |
+| T2 | EVM bytecode | `build --evm -o OUT` | Chain-agnostic Constantinople EVM creation + runtime anchor contract (`src/evm.{c,h}`, `src/base/keccak.{c,h}`): slots 0..2 (root, owner, count), name map `keccak256(key . 3)`, strict ABI (`anchor` 1..64 rows, `root`, `count`, `owner`, `nameHash`), `LOG2 Anchored`, total `GraftError(uint256)` codes 1..5, closed opcode allowlist (no `PUSH0`), static `PUSH2` jumps (`Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4`) | `evmtool verify` allowlist + 54 suite checks + 42 bad rows + 21 `txn/v1` `calldata`/`txn-run` checks + 2 byte pins + 8 CLI refusals + R1 scan + optional Constantinople geth `evm` differential (10 checks; skips cleanly if `evm` absent) |
 
 ## 9. The agent surface (A1)
 
@@ -733,3 +779,34 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   refusal `test/ir/zkloop.lang`; defer a real SHA-256 / 768-vector guest until
   IR bitwise ops and indexed arrays exist. (b) Extend the IR with bitwise ops
   and arrays in S8.
+- Q-S9-1. RULED 2026-12-10 (USER): (a).
+  (section 8, `--evm` CLI and output). (a) `langc [--kit] build PROG --evm -o
+  OUT`: `PROG` checks and lowers as for other targets; `OUT` receives the fixed
+  anchor creation code as lowercase hex plus newline via sibling temp file and
+  rename (old `OUT` kept on refusal); refuse combining `--evm` with `--wasm`,
+  `--esm`, `--riscv`, `--runtime` or `--txn` (`USAGE`, exit 2); deployer
+  appends the 32-byte genesis root constructor argument. (b) Also support
+  `--evm --runtime`, or add a separate DB-reading `anchor-evm` verb.
+- Q-S9-2. RULED 2026-12-10 (USER): (a).
+  (section 8, anchor state, writer and slots). (a) Owner-only writes (deployer
+  `CALLER` in slot 1), slot 0 current root, slot 2 anchor count, root CAS
+  (`base == slot 0`), name map `keccak256(key . uint256(3))` with off-chain
+  `key = SHA-256("graft-lang/name/v1\0" || be64(|ns|) || ns || be64(|name|) ||
+  name)`, no per-name `old` check, `LOG2 Anchored(bytes32,bytes32,uint256)`
+  with `topic1 = post` and `data = base || count`. (b) Permissionless CAS, or
+  root-only storage without a name map.
+- Q-S9-3. RULED 2026-12-10 (USER): (a).
+  (section 8, strict ABI and total error encoding). (a) Strict ABI
+  `anchor(bytes32,bytes32,bytes32[3][])` (`1 <= n <= 64`, offset `0x60`, exact
+  calldata size `132 + 96 * n`, `STOP`) plus views `root()`, `count()`,
+  `owner()` (size 4) and `nameHash(bytes32)` (size 36); every refusal reverts
+  with 36 bytes `sel(GraftError(uint256)) || uint256(code)` for codes 1..5
+  (1 selector, 2 calldata/ctor arg, 3 callvalue, 4 owner, 5 stale root).
+  (b) Empty `REVERT`, or non-reverting status words.
+- Q-S9-4. RULED 2026-12-10 (USER): (a).
+  (section 8, opcode allowlist, static jumps and execution suite). (a) Closed
+  Constantinople opcode allowlist (no `PUSH0`), static `PUSH2` jumps to
+  instruction-boundary `JUMPDEST`s, EIP-170/3860 size checks, `build/evmtool`
+  in-process verifier + subset interpreter + `calldata TXN` always running in
+  `make check`, and optional geth `evm` differential skipping cleanly when
+  absent. (b) Shanghai `PUSH0` baseline, or external geth `evm` only.

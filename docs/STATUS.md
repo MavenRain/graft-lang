@@ -1,14 +1,43 @@
 # graft-lang status
 
-This build completes slice S8 of milestone M2 (T2 proof form `--riscv` static
-RV64IM ELF64 for SP1 v6.3.1 with six pinned syscalls, `GRAFT` `PT_NOTE`,
-in-guest SHA-256 commitment epilogue, `build/rvtool` / `build/rvchecktool` and
-a four-way differential gate) on top of milestone M0 (seed `4dba639`, S1
-`6613505`, S2 `fb52e86`), milestone M1 (S3 `eabca38`, S4 `93678b2`, S5
-`9b76190`, S6 `012fd9c`) and M2 S7 (`479819a`). Slice S9 comes next (`--evm`
-chain-agnostic EVM bytecode anchoring codebase root hashes and name repoints).
+This build completes slice S9 and milestone M2 (T2 proof form `--evm`
+chain-agnostic Constantinople EVM anchor bytecode, `src/evm.{c,h}`,
+`src/base/keccak.{c,h}`, `build/evmtool` independent verifier, in-process
+subset interpreter, `graft-lang/txn/v1` `calldata` bridge and optional
+Constantinople geth `evm` differential) on top of milestone M0 (seed
+`4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3 `eabca38`, S4
+`93678b2`, S5 `9b76190`, S6 `012fd9c`) and M2 S7 (`479819a`) and S8
+(`cba72f3`). Milestone M3 starts next with slice S10 (`langc fmt`, `langc
+check --json`, `langc mcp`).
 
 ## Implemented
+
+- T2 proof form `--evm` (`Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4` all (a), R1):
+  `src/evm.{c,h}` and `src/base/keccak.{c,h}` implement a two-pass assembler
+  emitting deterministic chain-agnostic Constantinople EVM creation and
+  runtime bytecode (493 bytes creation, runtime offset 82, 411 bytes runtime,
+  lowercase hex plus newline, SHA-256
+  `66afd26f9d982977fd670dfb5c0f1b0b6f16183179c5fc20bd97808646eee649`) with
+  fixed storage slots 0..2 (current root, owner, anchor count), name map
+  `keccak256(key . uint256(3))` keyed by off-chain
+  `SHA-256("graft-lang/name/v1\0" || be64(|ns|) || ns || be64(|name|) ||
+  name)`, strict ABI `anchor(bytes32,bytes32,bytes32[3][])` (1..64 rows,
+  owner-only root CAS, `LOG2 Anchored`, `STOP`) and views `root()`,
+  `count()`, `owner()` (`8da5cb5b`) and `nameHash(bytes32)`, total
+  `GraftError(uint256)` 36-byte revert data for codes 1..5 in constructor and
+  runtime, closed Constantinople opcode allowlist (no `PUSH0`, `INVALID`,
+  `SELFDESTRUCT`, `DELEGATECALL`, `CALL*`, `CREATE*`, `TLOAD`, `TSTORE`,
+  `MCOPY`), and static `PUSH2` jumps to instruction-boundary `JUMPDEST`s;
+  `src/main.c` wires `langc [--kit] build PROG --evm -o OUT` via sibling
+  temporary file (`.graft-evm.XXXXXX`) and rename preserving existing `OUT`
+  on refusal and refusing `--evm` with `--wasm`, `--esm`, `--riscv`,
+  `--runtime` or `--txn` (`USAGE` exit 2); `test/evmtool.c` (`build/evmtool`)
+  provides independent verification, an in-process 256-bit subset interpreter,
+  `calldata TXN` and `txn-run` over `graft-lang/txn/v1`; gated across 8 CLI
+  refusals, 2 byte pins, 54 suite checks, 42 bad rows, 21 `txn/v1` integration
+  checks, optional Constantinople geth `evm` differential (10 checks; skips
+  cleanly if `evm` absent) and R1 static scans extended to `src/evm.c` and
+  `src/base/keccak.c`; `CHECKER_FILES` untouched.
 
 - T2 proof form `--riscv` (`Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4` all (a), R1):
   `src/riscv.{c,h}` emits deterministic static RV64IM ELF64 images for SP1
@@ -170,20 +199,20 @@ chain-agnostic EVM bytecode anchoring codebase root hashes and name repoints).
   with static bound (`Q-S1-5 (a)`), exercised in `examples/codebase.lang`,
   `examples/laws.lang`, `test/check/codebase-path-end.lang`,
   `test/check/hits-bound.lang` and `test/ir/spine.lang`.
-- S1 to S8 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
+- S1 to S9 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
   `Q-S3-2`, `Q-S4-1`, `Q-S4-2`, `Q-S5-1`, `Q-S6-1` to `Q-S6-4` (with
-  defaults D1 to D3), `Q-S7-1` to `Q-S7-4` and `Q-S8-1` to `Q-S8-4` recorded in
-  `docs/PLAN.md` and `SPEC.md`; Hugging Face model card licenses checked via
-  WebFetch (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and
-  exact prompt templates pinned in `models/`.
+  defaults D1 to D3), `Q-S7-1` to `Q-S7-4`, `Q-S8-1` to `Q-S8-4` and `Q-S9-1`
+  to `Q-S9-4` recorded in `docs/PLAN.md` and `SPEC.md`; Hugging Face model
+  card licenses checked via WebFetch (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0`
+  `apache-2.0`) and exact prompt templates pinned in `models/`.
 - SQLite amalgamation `3.54.1` vendored in `vendor/sqlite/`, built with
   TinyCC and `-DSQLITE_DISABLE_INTRINSIC`, linked into `build/langc`,
-  `build/storetool` and `build/modeltool`, and gated by `probe/sqlite-probe.c`
-  (`make probe-sqlite` green, sharing `src/db/schema.h`).
+  `build/evmtool`, `build/storetool` and `build/modeltool`, and gated by
+  `probe/sqlite-probe.c` (`make probe-sqlite` green, sharing `src/db/schema.h`).
 - Host capability probe (`probe/CAPABILITY.md`) run under `probe/guard.py`
   (`4096 MB`, `120 s`).
 - Gate (`make check`): TinyCC build, Clang `-Wall -Wextra -Wswitch-enum
-  -Werror` check across 11 targets, 34 examples, 16 parse refusals, 147
+  -Werror` check across 12 targets, 34 examples, 16 parse refusals, 147
   check refusals, 8 kit-only refusals, 130 evals, 34 IR lowerings, 7 IR
   refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
   rows, 13 ESM bad rows, 12 spine evals, 37 validated and `notraptool`-clean
@@ -194,18 +223,19 @@ chain-agnostic EVM bytecode anchoring codebase root hashes and name repoints).
   `--riscv` IR refusal checks, 2 ELF64 byte pins, 71 RISC-V bad rows, 28 + 2
   `rvchecktool` rows, SQLite probe, 29 store checks (including 143
   `build/modeltool` checks and target backend R1 scan over `src/wasm.c`,
-  `src/esm.c` and `src/riscv.c`), dash scan, review regressions,
-  `build/fronttool` and `build/pathtool`.
+  `src/esm.c`, `src/riscv.c`, `src/evm.c` and `src/base/keccak.c`), 8 EVM CLI
+  refusals, 2 EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM
+  `txn/v1` checks, 10 optional Constantinople geth `evm` differential checks,
+  dash scan, review regressions, `build/fronttool` and `build/pathtool`.
 
 S4 review also covers zero-limit rewrites, preservation of unselected
 entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
 syntax preserves large scores and nonuniform vectors during export and
 re-import, including normalized proof types.
 
-## Remaining work (M2 to M3)
+## Remaining work (M3)
 
-1. M2 remaining (S9): proof form `--evm` (chain-agnostic EVM anchor bytecode).
-2. M3 (S10 to S13): agent CLI (`fmt`, `check --json`, `mcp`), docs and
+1. M3 (S10 to S13): agent CLI (`fmt`, `check --json`, `mcp`), docs and
    token comparison, discovery and x402 manifests, and final audit.
 
 ## Known limits
@@ -279,3 +309,16 @@ allowlist verification, verifies all 10 notrap bad rows, 13 ESM bad rows, 71
 RISC-V bad rows, 28 + 2 `rvchecktool` rows and 2 ELF64 byte pins, and runs the
 3842-case four-way differential grid comparing `langc eval`, Wasm, ESM and
 RISC-V with zero traps, throws or mismatches.
+
+The EVM anchor back end (`src/evm.{c,h}`, `src/base/keccak.{c,h}`,
+`test/evmtool.c`) emits deterministic chain-agnostic Constantinople EVM
+creation and runtime bytecode anchoring 32-byte SHA-256 codebase roots and
+name repoints in fixed storage slots with strict ABI dispatch and total
+`GraftError(uint256)` revert data. `test/gate.sh` checks CLI flag refusals
+and refused-build output preservation, emitted hex format and SHA-256 byte
+pins, `build/evmtool verify` independent allowlist and jump verification,
+`build/evmtool suite` (54 checks) and 42 bad rows, `build/evmtool calldata`
+and `txn-run` over live `graft-lang/txn/v1` documents (21 checks), R1 static
+scans over `src/evm.c` and `src/base/keccak.c`, and optional Constantinople
+geth `evm` differential checks (10 checks; skips cleanly when `evm` is
+absent).

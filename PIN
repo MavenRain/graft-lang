@@ -4,8 +4,9 @@ node --version: v23.10.0
 wasm-validate --version: 1.0.39
 wasm-objdump --version: 1.0.39
 wat2wasm --version: 1.0.39
-The gate uses node, wasm-validate, wasm-objdump and wat2wasm from /opt/homebrew/bin.
-Validation: make check GREEN on 2026-12-10 (11 Clang targets, 34 examples, 16 parse, 147 check, 8 kit-only, 130 evals, 34 IR, 7 IR refusals, 13 ESM bad rows, 37 Wasm modules valid and notraptool clean, 37 ESM modules valid and esmtool/no-throw clean, 37 RISC-V ELF64 modules valid and rvtool --check clean, 3842 four-way differential cases, 0 mismatches, 0 traps, 0 throws, 14 zkcore checks, 7 riscv refusals, 2 ELF byte pins, 71 riscv bad rows, 28 + 2 rvchecktool rows, SQLite 3.54.1 probe OK, 29 store checks including 143 modeltool checks).
+evm --version: evm version 1.14.12-stable (optional geth differential runner at /opt/homebrew/bin/evm; skips cleanly if absent)
+The gate uses node, wasm-validate, wasm-objdump, wat2wasm and optional evm from /opt/homebrew/bin.
+Validation: make check GREEN on 2026-12-10 (milestone M2 complete; 12 Clang targets, 34 examples, 16 parse, 147 check, 8 kit-only, 130 evals, 34 IR, 7 IR refusals, 13 ESM bad rows, 37 Wasm modules valid and notraptool clean, 37 ESM modules valid and esmtool/no-throw clean, 37 RISC-V ELF64 modules valid and rvtool --check clean, 3842 four-way differential cases, 0 mismatches, 0 traps, 0 throws, 14 zkcore checks, 7 riscv refusals, 2 ELF byte pins, 71 riscv bad rows, 28 + 2 rvchecktool rows, SQLite 3.54.1 probe OK, 29 store checks including 143 modeltool checks, 8 EVM CLI refusals, 2 EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM txn/v1 checks, 10 Constantinople geth evm differential checks).
 sqlite: 3.54.1 amalgamation in vendor/sqlite (sqlite3.c, sqlite3.h, sqlite3ext.h)
 sqlite url: https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
 sqlite zip size: 2990966 bytes

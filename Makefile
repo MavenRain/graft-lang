@@ -6,12 +6,12 @@ CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
 FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c
-BASE = src/base/sha256.c
+BASE = src/base/sha256.c src/base/keccak.c
 DB_SRC = src/db/db.c src/db/tree.c src/db/store.c src/db/export.c src/db/query.c src/db/txn.c
 DB_OBJ = build/db/db.o build/db/tree.o build/db/store.o build/db/export.o build/db/query.o build/db/txn.o
 MODEL_SRC = src/model/model.c src/model/http.c src/model/embed.c src/model/apply.c src/model/bind.c src/model/rewrite.c
 MODEL_OBJ = build/model/model.o build/model/http.o build/model/embed.o build/model/apply.o build/model/bind.o build/model/rewrite.o
-TARGET = src/wasm.c src/esm.c src/riscv.c
+TARGET = src/wasm.c src/esm.c src/riscv.c src/evm.c
 SRC = src/main.c $(BASE) $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(BASE) $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(BASE) $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
@@ -19,6 +19,7 @@ NOTRAP_TOOL = test/notraptool.c
 ESM_TOOL = test/esmtool.c
 RV_TOOL = test/rvtool.c $(BASE)
 RVCHECK_TOOL = test/rvchecktool.c src/riscv.c
+EVM_TOOL = test/evmtool.c src/evm.c $(BASE) $(DB_SRC) $(filter-out src/front/lower.c,$(FRONT))
 STORE_TOOL = test/storetool.c $(BASE) $(DB_SRC) $(filter-out src/front/lower.c,$(FRONT))
 MODEL_TOOL = test/modeltool.c $(BASE) $(DB_SRC) $(MODEL_SRC) $(filter-out src/front/lower.c,$(FRONT))
 CHECKER_TOOL = src/db/checkerhashtool.c $(BASE)
@@ -28,7 +29,7 @@ HEADERS = $(wildcard src/*.h src/base/*.h src/front/*.h src/db/*.h src/model/*.h
 .PHONY: build check check-clang clean probe-sqlite
 .DELETE_ON_ERROR:
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/storetool build/modeltool build/checker_hash.h
+build: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/checker_hash.h
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -76,6 +77,10 @@ build/rvchecktool: $(RVCHECK_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/rvchecktool $(RVCHECK_TOOL)
 
+build/evmtool: test/evmtool.c src/evm.c $(BASE) $(DB_OBJ) $(filter-out src/front/lower.c,$(FRONT)) $(HEADERS) build/domain.c build/checker_hash.h build/probe/sqlite3.o
+	mkdir -p build
+	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/evmtool test/evmtool.c src/evm.c $(BASE) $(DB_OBJ) $(filter-out src/front/lower.c,$(FRONT)) build/domain.c build/probe/sqlite3.o
+
 build/storetool: test/storetool.c $(BASE) $(DB_OBJ) $(filter-out src/front/lower.c,$(FRONT)) $(HEADERS) build/domain.c build/checker_hash.h build/probe/sqlite3.o
 	mkdir -p build
 	$(TCC) $(CFLAGS) -Ivendor/sqlite -Ibuild -o build/storetool test/storetool.c $(BASE) $(DB_OBJ) $(filter-out src/front/lower.c,$(FRONT)) build/domain.c build/probe/sqlite3.o
@@ -110,12 +115,13 @@ check-clang: build/domain.c build/checker_hash.h
 	$(CC) $(CLANG_FLAGS) $(ESM_TOOL)
 	$(CC) $(CLANG_FLAGS) $(RV_TOOL)
 	$(CC) $(CLANG_FLAGS) $(RVCHECK_TOOL)
+	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(EVM_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(STORE_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite -Ibuild $(MODEL_TOOL) build/domain.c
 	$(CC) $(CLANG_FLAGS) $(CHECKER_TOOL)
 	$(CC) $(CLANG_FLAGS) -Ivendor/sqlite probe/sqlite-probe.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/storetool build/modeltool build/probe/sqlite-probe check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/esmtool build/rvtool build/rvchecktool build/evmtool build/storetool build/modeltool build/probe/sqlite-probe check-clang
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

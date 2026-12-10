@@ -26,6 +26,7 @@
 #include "model/embed.h"
 #include "model/model.h"
 #include "model/rewrite.h"
+#include "evm.h"
 #include "riscv.h"
 #include "target.h"
 
@@ -52,6 +53,7 @@ typedef enum {
   BUILD_WASM = 0,
   BUILD_ESM,
   BUILD_RISCV,
+  BUILD_EVM,
 } BuildTarget;
 
 typedef struct {
@@ -113,7 +115,7 @@ static int usage(FILE *err) {
         "       langc [--kit] eval [--db DB [--embed-model ID] [--embed-template PATH]] PROG NAME [ARGS...]\n"
         "       langc [--kit] ir PROG\n"
         "       langc [--kit] abi PROG\n"
-        "       langc [--kit] build PROG [--wasm | --esm | --riscv] -o OUT [--runtime]\n"
+        "       langc [--kit] build PROG [--wasm | --esm | --riscv | --evm] -o OUT [--runtime]\n"
         "       langc [--kit] add DB FILE [--embed-url URL] [--embed-model ID] [--embed-template PATH]\n"
         "       langc [--kit] rename DB NS OLD NEW\n"
         "       langc [--kit] export DB DIR\n"
@@ -139,16 +141,18 @@ static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) 
   int has_wasm = 0;
   int has_esm = 0;
   int has_riscv = 0;
+  int has_evm = 0;
   for (int i = 3; i < argc; i++) {
     int is_out = strcmp(argv[i], "-o") == 0 && i + 1 < argc;
     int is_runtime = strcmp(argv[i], "--runtime") == 0;
     int is_wasm = strcmp(argv[i], "--wasm") == 0;
     int is_esm = strcmp(argv[i], "--esm") == 0;
     int is_riscv = strcmp(argv[i], "--riscv") == 0;
+    int is_evm = strcmp(argv[i], "--evm") == 0;
     if (strcmp(argv[i], "--txn") == 0) {
       return diag_fail(diag, "USAGE", NULL, "--txn is only valid on rewrite, not build");
     }
-    if (!is_out && !is_runtime && !is_wasm && !is_esm && !is_riscv) {
+    if (!is_out && !is_runtime && !is_wasm && !is_esm && !is_riscv && !is_evm) {
       return diag_fail(diag, "USAGE", NULL, "unknown build argument '%s'", argv[i]);
     }
     opt->out_path = is_out ? argv[i + 1] : opt->out_path;
@@ -156,13 +160,17 @@ static int parse_build_options(int argc, char **argv, Options *opt, Diag *diag) 
     has_wasm |= is_wasm;
     has_esm |= is_esm;
     has_riscv |= is_riscv;
+    has_evm |= is_evm;
     i += is_out;
   }
   if (has_wasm && has_esm) return diag_fail(diag, "USAGE", NULL, "cannot combine --wasm and --esm");
   if (has_wasm && has_riscv) return diag_fail(diag, "USAGE", NULL, "cannot combine --wasm and --riscv");
   if (has_esm && has_riscv) return diag_fail(diag, "USAGE", NULL, "cannot combine --esm and --riscv");
-  if ((has_esm || has_riscv) && opt->runtime) return diag_fail(diag, "USAGE", NULL, "--runtime is only valid with --wasm");
-  opt->target = has_riscv ? BUILD_RISCV : (has_esm ? BUILD_ESM : BUILD_WASM);
+  if (has_evm && has_wasm) return diag_fail(diag, "USAGE", NULL, "cannot combine --evm and --wasm");
+  if (has_evm && has_esm) return diag_fail(diag, "USAGE", NULL, "cannot combine --evm and --esm");
+  if (has_evm && has_riscv) return diag_fail(diag, "USAGE", NULL, "cannot combine --evm and --riscv");
+  if ((has_esm || has_riscv || has_evm) && opt->runtime) return diag_fail(diag, "USAGE", NULL, "--runtime is only valid with --wasm");
+  opt->target = has_evm ? BUILD_EVM : (has_riscv ? BUILD_RISCV : (has_esm ? BUILD_ESM : BUILD_WASM));
   return opt->out_path != NULL ? 1 : diag_fail(diag, "USAGE", NULL, "build needs -o OUT");
 }
 
@@ -769,20 +777,22 @@ static int eval_with_store(const Options *opt, Machine *machine, Diag *diag) {
   }
 }
 
-/* Writes an RV64IM ELF64 image to a sibling temp file and renames on success,
-   so a refused build keeps any existing file at PATH (Q-S8-1 (a)). */
-static int build_riscv(const IrProgram *prog, const char *path, Diag *diag) {
-  static const char suffix[] = ".graft-riscv.XXXXXX";
+/* Writes an RV64IM ELF64 image (Q-S8-1 (a)) or the EVM anchor creation code
+   (Q-S9-1 (a)) to a sibling temp file and renames on success, so a refused
+   build keeps any existing file at PATH. */
+static int build_sealed(const IrProgram *prog, BuildTarget target, const char *path, Diag *diag) {
+  const char *suffix = target == BUILD_EVM ? ".graft-evm.XXXXXX" : ".graft-riscv.XXXXXX";
+  size_t suffix_size = strlen(suffix) + 1u;
   const char *slash = strrchr(path, '/');
   size_t dir_len = slash == NULL ? 0u : (size_t)(slash - path) + 1u;
-  char *temp = malloc(dir_len + sizeof suffix);
+  char *temp = malloc(dir_len + suffix_size);
   FILE *out;
   int fd;
   int ok;
 
   if (temp == NULL) return diag_fail(diag, "OOM", NULL, "out of memory") + 1;
   memcpy(temp, path, dir_len);
-  memcpy(temp + dir_len, suffix, sizeof suffix);
+  memcpy(temp + dir_len, suffix, suffix_size);
   fd = mkstemp(temp);
   if (fd < 0) {
     free(temp);
@@ -793,7 +803,7 @@ static int build_riscv(const IrProgram *prog, const char *path, Diag *diag) {
     close(fd);
     ok = diag_fail(diag, "IO", NULL, "cannot write '%s'", path);
   } else {
-    ok = riscv_write(prog, out, stderr);
+    ok = target == BUILD_EVM ? evm_write(prog, out, stderr) : riscv_write(prog, out, stderr);
     if (fclose(out) != 0 && ok) {
       ok = diag_fail(diag, "IO", NULL, "cannot close '%s'", path);
     }
@@ -844,7 +854,8 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
       ok = esm_write(&prog, out, stderr);
       return fclose(out) == 0 && ok ? 0 : 1;
     case BUILD_RISCV:
-      return build_riscv(&prog, opt->out_path, diag);
+    case BUILD_EVM:
+      return build_sealed(&prog, opt->target, opt->out_path, diag);
   }
   return 1;
 }

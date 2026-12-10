@@ -1302,16 +1302,332 @@ if [ "$r_m" -ne 1 ] || ! printf '%s\n' "$out_m" | rg -q '"constraint":"malformed
   fail=$((fail + 1))
 fi
 
-# S7/S8 row 29: R1 static scan of target back ends (src/wasm.c, src/esm.c, src/riscv.c).
+# S7/S8/S9 row 29: R1 static scan of target back ends (src/wasm.c, src/esm.c,
+# src/riscv.c, src/evm.c, src/base/keccak.c).
 storechecks=$((storechecks + 1))
 scan_tgt=0
-rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/wasm.c src/esm.c src/riscv.c >/dev/null 2>"$tmp/scan-tgt.err" || scan_tgt=$?
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/wasm.c src/esm.c src/riscv.c src/evm.c src/base/keccak.c >/dev/null 2>"$tmp/scan-tgt.err" || scan_tgt=$?
 if [ "$scan_tgt" -ne 1 ]; then
-  echo "FAIL store S8 target static scan: rc=$scan_tgt $(head -n 1 "$tmp/scan-tgt.err")"
+  echo "FAIL store S9 target static scan: rc=$scan_tgt $(head -n 1 "$tmp/scan-tgt.err")"
   fail=$((fail + 1))
 fi
 
 echo "store: $storechecks checks"
+
+# Slice S9: --evm chain-agnostic EVM anchor contract (Q-S1-8 (a), Q-S9-1..4 (a)).
+evmcli=0
+evm_cli_usage() {
+  _ecu_label="$1"
+  shift
+  status=0
+  "$@" >"$tmp/evm-cli.out" 2>"$tmp/evm-cli.err" || status=$?
+  first=$(head -n 1 "$tmp/evm-cli.err")
+  case "$status:$first" in
+    "2:langc: USAGE: "*) ;;
+    *) echo "FAIL evm cli $_ecu_label: want exit 2 USAGE, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+  evmcli=$((evmcli + 1))
+}
+evm_cli_usage evm-wasm build/langc build examples/orbit.lang --evm --wasm -o "$tmp/evm-no.hex"
+evm_cli_usage evm-esm build/langc build examples/orbit.lang --evm --esm -o "$tmp/evm-no.hex"
+evm_cli_usage evm-riscv build/langc build examples/orbit.lang --evm --riscv -o "$tmp/evm-no.hex"
+evm_cli_usage evm-runtime build/langc build examples/orbit.lang --evm --runtime -o "$tmp/evm-no.hex"
+evm_cli_usage evm-txn build/langc build examples/orbit.lang --evm --txn "$tmp/no.txn" -o "$tmp/evm-no.hex"
+evm_cli_usage evm-no-out build/langc build examples/orbit.lang --evm
+
+printf 'sentinel-evm-keep\n' >"$tmp/evm-keep.hex"
+status=0
+build/langc build examples/algebra.lang --evm -o "$tmp/evm-keep.hex" 2>"$tmp/evm-ref1.err" || status=$?
+first=$(head -n 1 "$tmp/evm-ref1.err")
+case "$status:$first" in
+  "1:langc: REFUSE_CELL: "*)
+    [ "$(cat "$tmp/evm-keep.hex")" = "sentinel-evm-keep" ] || { echo "FAIL evm refused check overwrote OUT"; fail=$((fail + 1)); } ;;
+  *) echo "FAIL evm refused check: want exit 1 REFUSE_CELL, got $status: $first"; fail=$((fail + 1)) ;;
+esac
+evmcli=$((evmcli + 1))
+
+status=0
+build/langc --kit build test/ir/closure.lang --evm -o "$tmp/evm-keep.hex" 2>"$tmp/evm-ref2.err" || status=$?
+first=$(head -n 1 "$tmp/evm-ref2.err")
+case "$status:$first" in
+  "1:langc: REFUSE_RUNTIME_CLOSURE: "*)
+    [ "$(cat "$tmp/evm-keep.hex")" = "sentinel-evm-keep" ] || { echo "FAIL evm refused lower overwrote OUT"; fail=$((fail + 1)); } ;;
+  *) echo "FAIL evm refused lower: want exit 1 REFUSE_RUNTIME_CLOSURE, got $status: $first"; fail=$((fail + 1)) ;;
+esac
+evmcli=$((evmcli + 1))
+echo "evm cli refusals: $evmcli checked"
+
+# Emission, strict hex format, determinism, byte pin and independent verifier.
+evmpin="66afd26f9d982977fd670dfb5c0f1b0b6f16183179c5fc20bd97808646eee649"
+evmemit=0
+evmbmis=0
+for evmspec in "orbit:examples/orbit.lang" "zkcore:examples/zkcore.lang"; do
+  evmtag=${evmspec%%:*}
+  evmsrc=${evmspec#*:}
+  evmout="$tmp/evm-$evmtag.hex"
+  status=0
+  build/langc $(difkit "$evmsrc") build "$evmsrc" --evm -o "$evmout" 2>"$tmp/evm-b.err" || status=$?
+  evmgot=""
+  if [ -f "$evmout" ]; then
+    evmgot=$(shasum -a 256 "$evmout" | cut -c1-64)
+  fi
+  if [ "$status" -ne 0 ] || [ ! -f "$evmout" ] || [ "$evmgot" != "$evmpin" ] ||
+    ! rg -q '^[0-9a-f]{986}$' "$evmout"; then
+    echo "FAIL evm emit $evmsrc: rc=$status want $evmpin got ${evmgot:-missing}"
+    fail=$((fail + 1))
+    evmbmis=$((evmbmis + 1))
+  fi
+  evmv_rc=0
+  evmv=$(build/evmtool verify "$evmout" 2>&1) || evmv_rc=$?
+  if [ "$evmv_rc" -ne 0 ] || [ "$evmv" != "ok verify: creation 493 runtime 411 offset 82" ]; then
+    echo "FAIL evm verify $evmsrc: rc=$evmv_rc got '$evmv'"
+    fail=$((fail + 1))
+  fi
+  evmemit=$((evmemit + 1))
+done
+if ! cmp -s "$tmp/evm-orbit.hex" "$tmp/evm-zkcore.hex"; then
+  echo "FAIL evm determinism: orbit and zkcore outputs differ"
+  fail=$((fail + 1))
+  evmbmis=$((evmbmis + 1))
+fi
+echo "evm bytes: $evmemit outputs pinned, $evmbmis mismatches"
+
+# In-process verifier, interpreter suite and bad bytecode rows.
+status=0
+evmsuite_out=$(build/evmtool suite "$tmp/evm-orbit.hex" 2>&1) || status=$?
+evmsuite_n=$(printf '%s\n' "$evmsuite_out" | awk '/^evm suite: / { print $3 }')
+evmbad_n=$(printf '%s\n' "$evmsuite_out" | awk '/^evm bad rows: / { print $4 }')
+if [ "$status" -ne 0 ] || [ "${evmsuite_n:-0}" -ne 54 ] || [ "${evmbad_n:-0}" -ne 36 ]; then
+  echo "FAIL evmtool suite: rc=$status suite=${evmsuite_n:-0} bad=${evmbad_n:-0}"
+  printf '%s\n' "$evmsuite_out" | rg '^FAIL ' || true
+  fail=$((fail + 1))
+fi
+
+# CLI verify bad-file rows (6 rows).
+evmbad_cli=0
+evm_bad_cli() {
+  _ebc_label="$1"
+  _ebc_rc="$2"
+  _ebc_code="$3"
+  shift 3
+  status=0
+  "$@" >"$tmp/eb.out" 2>"$tmp/eb.err" || status=$?
+  first=$(head -n 1 "$tmp/eb.err")
+  case "$status:$first" in
+    "$_ebc_rc:evmtool: $_ebc_code: "*) ;;
+    *) echo "FAIL evm bad cli $_ebc_label: want exit $_ebc_rc $_ebc_code, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+  evmbad_cli=$((evmbad_cli + 1))
+}
+tr 'a-f' 'A-F' <"$tmp/evm-orbit.hex" >"$tmp/evm-upper.hex"
+evm_bad_cli upper 1 EVM_HEX build/evmtool verify "$tmp/evm-upper.hex"
+printf '00a\n' >"$tmp/evm-odd.hex"
+evm_bad_cli odd 1 EVM_HEX build/evmtool verify "$tmp/evm-odd.hex"
+tr -d '\n' <"$tmp/evm-orbit.hex" >"$tmp/evm-nonl.hex"
+evm_bad_cli no-newline 1 EVM_HEX build/evmtool verify "$tmp/evm-nonl.hex"
+awk '{ print "5f" substr($0, 3) }' "$tmp/evm-orbit.hex" >"$tmp/evm-ctor-push0.hex"
+evm_bad_cli ctor-push0 1 EVM_OPCODE build/evmtool verify "$tmp/evm-ctor-push0.hex"
+awk '{ print substr($0, 1, 164) "fe" substr($0, 167) }' "$tmp/evm-orbit.hex" >"$tmp/evm-rt-invalid.hex"
+evm_bad_cli rt-invalid 1 EVM_OPCODE build/evmtool verify "$tmp/evm-rt-invalid.hex"
+evm_bad_cli missing 2 IO build/evmtool verify "$tmp/no-such-evm.hex"
+echo "evm suite: ${evmsuite_n:-0} checked"
+echo "evm bad rows: $((${evmbad_n:-0} + evmbad_cli)) checked"
+
+# U3: graft-lang/txn/v1 calldata encoding + integration (law-rehashed txn and multi-target txn + refusals).
+evmtxn=0
+status=0
+cd1=$(build/evmtool calldata "$tmp/s7-1.txn" 2>"$tmp/evm-cd1.err") || status=$?
+if [ "$status" -ne 0 ] || ! printf '%s\n' "$cd1" | rg -q '^d6cc9a68[0-9a-f]{832}$'; then
+  echo "FAIL evm calldata s7-1: rc=$status len=${#cd1}"
+  fail=$((fail + 1))
+fi
+evmtxn=$((evmtxn + 1))
+
+status=0
+tr1=$(build/evmtool txn-run "$tmp/evm-orbit.hex" "$tmp/s7-1.txn" 2>&1) || status=$?
+tr1_n=$(printf '%s\n' "$tr1" | awk '/^evm txn integration: / { print $4 }')
+if [ "$status" -ne 0 ] || [ "${tr1_n:-0}" -ne 8 ]; then
+  echo "FAIL evm txn-run s7-1: rc=$status checked=${tr1_n:-0}"
+  fail=$((fail + 1))
+fi
+evmtxn=$((evmtxn + ${tr1_n:-0}))
+
+# Multi-repoint txn (3 repoints: pairXY, x, y).
+build/langc add "$tmp/s9-multi.db" "$tmp/comp.lang" >/dev/null
+build/storetool seed-vec "$tmp/s9-multi.db" comp x models/coderankembed.prompt 0 20000
+build/storetool seed-vec "$tmp/s9-multi.db" comp y models/coderankembed.prompt 0 15000
+r_s9m=0; build/langc rewrite "$tmp/s9-multi.db" "$tmp/s6-cb/comp.lang" --query x --k 2 --txn "$tmp/s9-multi.txn" >"$tmp/s9-m.out" 2>"$tmp/s9-m.err" || r_s9m=$?
+status=0
+cd3=$(build/evmtool calldata "$tmp/s9-multi.txn" 2>"$tmp/evm-cd3.err") || status=$?
+if [ "$r_s9m" -ne 0 ] || [ "$status" -ne 0 ] || ! printf '%s\n' "$cd3" | rg -q '^d6cc9a68[0-9a-f]{832}$'; then
+  echo "FAIL evm calldata s9-multi: r_s9m=$r_s9m rc=$status len=${#cd3}"
+  fail=$((fail + 1))
+fi
+evmtxn=$((evmtxn + 1))
+
+status=0
+tr3=$(build/evmtool txn-run "$tmp/evm-orbit.hex" "$tmp/s9-multi.txn" 2>&1) || status=$?
+tr3_n=$(printf '%s\n' "$tr3" | awk '/^evm txn integration: / { print $4 }')
+if [ "$status" -ne 0 ] || [ "${tr3_n:-0}" -ne 8 ]; then
+  echo "FAIL evm txn-run s9-multi: rc=$status checked=${tr3_n:-0}"
+  fail=$((fail + 1))
+fi
+evmtxn=$((evmtxn + ${tr3_n:-0}))
+
+# Negative calldata refusals: malformed, empty repoints, 65 repoints (> max 64).
+evm_bad_txn() {
+  _ebt_label="$1"
+  _ebt_path="$2"
+  status=0
+  build/evmtool calldata "$_ebt_path" >"$tmp/ebt.out" 2>"$tmp/ebt.err" || status=$?
+  first=$(head -n 1 "$tmp/ebt.err")
+  case "$status:$first" in
+    "1:evmtool: EVM_TXN: "*) ;;
+    *) echo "FAIL evm calldata refusal $_ebt_label: want exit 1 EVM_TXN, got $status: $first"; fail=$((fail + 1)) ;;
+  esac
+  evmtxn=$((evmtxn + 1))
+}
+evm_bad_txn malformed "$tmp/s7-bad-mal.txn"
+evm_bad_txn empty "$tmp/s7-bad-empty.txn"
+awk '
+  BEGIN {
+    z = "0000000000000000000000000000000000000000000000000000000000000000"
+    r = ""
+    for (i = 0; i < 65; i++) {
+      if (i > 0) r = r ","
+      r = r "{\"name\":\"n" i "\",\"old\":\"" z "\",\"new\":\"" z "\"}"
+    }
+    print "{\"schema\":\"graft-lang/txn/v1\",\"checker_hash\":\"" z "\",\"namespace\":\"m\",\"base_root\":\"" z "\",\"targets\":[],\"defs\":[],\"new_hashes\":[],\"repoints\":[" r "],\"post_root\":\"" z "\",\"counts\":{\"defs\":0,\"types\":0,\"refs\":0,\"names\":0,\"repointed\":65,\"rehashed\":0,\"rechecked\":0,\"laws\":0},\"l2_checks\":0,\"law_cost\":0,\"law_verdict\":\"ok\"}"
+  }
+' </dev/null >"$tmp/s9-bad-65.txn"
+evm_bad_txn over64 "$tmp/s9-bad-65.txn"
+echo "evm txn checks: $evmtxn checked"
+
+# Optional geth evm differential (Constantinople config; skips cleanly if evm absent).
+if command -v evm >/dev/null 2>&1; then
+  evmgeth=0
+  build/evmtool dump-txn "$tmp/evm-orbit.hex" "$tmp/s7-1.txn" >"$tmp/evm-dump.txt"
+  g_cre=$(awk '$1 == "creation" { print $2 }' "$tmp/evm-dump.txt")
+  g_rt=$(awk '$1 == "runtime" { print $2 }' "$tmp/evm-dump.txt")
+  g_base=$(awk '$1 == "base_root" { print $2 }' "$tmp/evm-dump.txt")
+  g_post=$(awk '$1 == "post_root" { print $2 }' "$tmp/evm-dump.txt")
+  g_cd=$(awk '$1 == "calldata" { print $2 }' "$tmp/evm-dump.txt")
+  g_top0=$(awk '$1 == "topic0" { print $2 }' "$tmp/evm-dump.txt")
+  g_key0=$(awk '$1 == "key0" { print $2 }' "$tmp/evm-dump.txt")
+  g_new0=$(awk '$1 == "new0" { print $2 }' "$tmp/evm-dump.txt")
+  g_slot0=$(awk '$1 == "slot0" { print $2 }' "$tmp/evm-dump.txt")
+  g_esel=$(awk '$1 == "err_sel" { print $2 }' "$tmp/evm-dump.txt")
+  g_cfg='{"chainId":1,"homesteadBlock":0,"eip150Block":0,"eip155Block":0,"eip158Block":0,"byzantiumBlock":0,"constantinopleBlock":0,"petersburgBlock":0}'
+  g_recv=00000000000000000000000000000000000000aa
+  g_own=00000000000000000000000000000000000000bb
+  g_str=00000000000000000000000000000000000000cc
+  g_zero=0000000000000000000000000000000000000000000000000000000000000000
+  g_slot_one=0000000000000000000000000000000000000000000000000000000000000001
+  g_slot_two=0000000000000000000000000000000000000000000000000000000000000002
+  g_val_pad() {
+    awk -v k="\"0x$1\":" -v z="$g_zero" '
+      $1 == k { v = $2; gsub(/[",]/, "", v); printf "%s\n", tolower(substr(z v, length(v) + 1)); exit }
+    ' "$2"
+  }
+
+  # 1. Constantinople deploy with genesis = base_root.
+  printf '{"config":%s,"timestamp":"0x1","gasLimit":"0x1c9c380","difficulty":"0x0","alloc":{"0x%s":{"balance":"0x100"}}}\n' \
+    "$g_cfg" "$g_own" >"$tmp/g-pre0.json"
+  evm run --prestate "$tmp/g-pre0.json" --create --code "0x${g_cre}${g_base}" --sender "0x$g_own" --dump >"$tmp/g-c1.out" 2>"$tmp/g-c1.err" || true
+  g_out_rt=$(awk 'NF { last = $0 } END { print tolower(substr(last, 3)) }' "$tmp/g-c1.out")
+  g_d0=$(g_val_pad "$g_zero" "$tmp/g-c1.out")
+  g_d1=$(g_val_pad "$g_slot_one" "$tmp/g-c1.out")
+  if [ "$g_out_rt" != "$g_rt" ] || [ "$g_d0" != "$g_base" ] || [ "$g_d1" != "000000000000000000000000$g_own" ]; then
+    echo "FAIL evm geth deploy: rt_match=$([ "$g_out_rt" = "$g_rt" ] && echo 1 || echo 0) s0=$g_d0 s1=$g_d1"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  # 2. Constructor callvalue != 0 reverts with GraftError(3).
+  g_cv=$(evm run --prestate "$tmp/g-pre0.json" --create --code "0x${g_cre}${g_base}" --sender "0x$g_own" --value 1 2>/dev/null || true)
+  if ! printf '%s\n' "$g_cv" | rg -q "^0x${g_esel}0{63}3$"; then
+    echo "FAIL evm geth ctor value: got '$g_cv'"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  # 3. Constructor missing 32-byte arg reverts with GraftError(2).
+  g_ca=$(evm run --prestate "$tmp/g-pre0.json" --create --code "0x${g_cre}" --sender "0x$g_own" 2>/dev/null || true)
+  if ! printf '%s\n' "$g_ca" | rg -q "^0x${g_esel}0{63}2$"; then
+    echo "FAIL evm geth ctor arg: got '$g_ca'"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  # Runtime prestate at deployed genesis state (slot 0 = base_root, slot 1 = owner).
+  printf '{"config":%s,"timestamp":"0x1","gasLimit":"0x1c9c380","difficulty":"0x0","alloc":{"0x%s":{"balance":"0x0","code":"0x%s","storage":{"0x%s":"0x%s","0x0000000000000000000000000000000000000000000000000000000000000001":"0x000000000000000000000000%s"}}}}\n' \
+    "$g_cfg" "$g_recv" "$g_rt" "$g_zero" "$g_base" "$g_own" >"$tmp/g-pre1.json"
+
+  # 4. View root() == base_root.
+  g_vr=$(evm run --prestate "$tmp/g-pre1.json" --receiver "0x$g_recv" --sender "0x$g_str" --input 0xebf0c717 2>/dev/null || true)
+  [ "$g_vr" = "0x$g_base" ] || { echo "FAIL evm geth root(): got '$g_vr'"; fail=$((fail + 1)); }
+  evmgeth=$((evmgeth + 1))
+
+  # 5. View owner() == 0x00..bb.
+  g_vo=$(evm run --prestate "$tmp/g-pre1.json" --receiver "0x$g_recv" --sender "0x$g_str" --input 0x8da5cb5b 2>/dev/null || true)
+  [ "$g_vo" = "0x000000000000000000000000$g_own" ] || { echo "FAIL evm geth owner(): got '$g_vo'"; fail=$((fail + 1)); }
+  evmgeth=$((evmgeth + 1))
+
+  # 6. Anchor call by owner: sets slot 0 = post_root, slot 2 = 1, slot0 = new0, emits LOG2.
+  evm run --prestate "$tmp/g-pre1.json" --receiver "0x$g_recv" --sender "0x$g_own" --input "0x$g_cd" --debug --dump --nostack >"$tmp/g-anc.out" 2>"$tmp/g-anc.err" || true
+  g_logc=$(awk '/^LOG2:/ { n++ } END { print n + 0 }' "$tmp/g-anc.err")
+  g_lt0=$(awk '$1 == "00000000" && NF == 2 { print $2; exit }' "$tmp/g-anc.err")
+  g_lt1=$(awk '$1 == "00000001" && NF == 2 { print $2; exit }' "$tmp/g-anc.err")
+  g_ld=$(awk 'p && /\|/ { for (i = 2; i <= 17; i++) printf "%s", $i } /^LOG2:/ { p = 1 }' "$tmp/g-anc.err")
+  g_a0=$(g_val_pad "$g_zero" "$tmp/g-anc.out")
+  g_a2=$(g_val_pad "$g_slot_two" "$tmp/g-anc.out")
+  g_an=$(g_val_pad "$g_slot0" "$tmp/g-anc.out")
+  if rg -q 'error:' "$tmp/g-anc.out" || [ "$g_logc" -ne 1 ] ||
+    [ "$g_lt0" != "$g_top0" ] || [ "$g_lt1" != "$g_post" ] ||
+    [ "$g_ld" != "${g_base}${g_slot_one}" ] ||
+    [ "$g_a0" != "$g_post" ] || [ "$g_a2" != "$g_slot_one" ] || [ "$g_an" != "$g_new0" ]; then
+    echo "FAIL evm geth anchor: logc=$g_logc t0=$g_lt0 t1=$g_lt1 a0=$g_a0 a2=$g_a2 an=$g_an"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  # Post-anchor prestate: slot 0 = post_root, slot 1 = owner, slot 2 = 1, slot0 = new0.
+  printf '{"config":%s,"timestamp":"0x1","gasLimit":"0x1c9c380","difficulty":"0x0","alloc":{"0x%s":{"balance":"0x0","code":"0x%s","storage":{"0x%s":"0x%s","0x0000000000000000000000000000000000000000000000000000000000000001":"0x000000000000000000000000%s","0x0000000000000000000000000000000000000000000000000000000000000002":"0x0000000000000000000000000000000000000000000000000000000000000001","0x%s":"0x%s"}}}}\n' \
+    "$g_cfg" "$g_recv" "$g_rt" "$g_zero" "$g_post" "$g_own" "$g_slot0" "$g_new0" >"$tmp/g-pre2.json"
+
+  # 7. View nameHash(key0) == new0 on post-anchor state.
+  g_vn=$(evm run --prestate "$tmp/g-pre2.json" --receiver "0x$g_recv" --sender "0x$g_str" --input "0x2d3e7ae6$g_key0" 2>/dev/null || true)
+  [ "$g_vn" = "0x$g_new0" ] || { echo "FAIL evm geth nameHash(): got '$g_vn' want '0x$g_new0'"; fail=$((fail + 1)); }
+  evmgeth=$((evmgeth + 1))
+
+  # 8. Replay on post-anchor state -> GraftError(5).
+  g_rp=$(evm run --prestate "$tmp/g-pre2.json" --receiver "0x$g_recv" --sender "0x$g_own" --input "0x$g_cd" 2>/dev/null || true)
+  if ! printf '%s\n' "$g_rp" | rg -q "^0x${g_esel}0{63}5$"; then
+    echo "FAIL evm geth replay: got '$g_rp'"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  # 9. Non-owner on genesis state -> GraftError(4).
+  g_no=$(evm run --prestate "$tmp/g-pre1.json" --receiver "0x$g_recv" --sender "0x$g_str" --input "0x$g_cd" 2>/dev/null || true)
+  if ! printf '%s\n' "$g_no" | rg -q "^0x${g_esel}0{63}4$"; then
+    echo "FAIL evm geth non-owner: got '$g_no'"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  # 10. Unknown selector -> GraftError(1).
+  g_us=$(evm run --prestate "$tmp/g-pre1.json" --receiver "0x$g_recv" --sender "0x$g_own" --input 0xdeadbeef 2>/dev/null || true)
+  if ! printf '%s\n' "$g_us" | rg -q "^0x${g_esel}0{63}1$"; then
+    echo "FAIL evm geth unknown selector: got '$g_us'"
+    fail=$((fail + 1))
+  fi
+  evmgeth=$((evmgeth + 1))
+
+  echo "evm geth differential: $evmgeth checked"
+else
+  echo "evm geth differential: skipped (evm not on PATH)"
+fi
 
 rm -rf "$tmp"
 

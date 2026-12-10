@@ -2,38 +2,63 @@
 
 Date: 2026-12-10. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
-`1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`. Host
-executable: `build/langc` on S7 commit `479819a` with slice S8 changes on
-disk.
+`1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`, optional geth
+`evm` `1.14.12-stable`. Host executable: `build/langc` on S8 commit `cba72f3`
+with slice S9 changes on disk (completing milestone M2).
 
-The S8 clean gate passed (`graft-lang-work/s8/S8-gate.log`). The gate builds
+The S9 clean gate passed (`graft-lang-work/s9/S9-gate.log`). The gate builds
 `build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
-`build/esmtool`, `build/rvtool`, `build/rvchecktool`, `build/storetool`,
-`build/modeltool`, `build/checkerhashtool`, `build/checker_hash.h` and
-`build/probe/sqlite-probe` with TinyCC (`-std=c99 -Wall -Werror`), runs Clang
-syntax and warning checks (`-std=c99 -Wall -Wextra -Wswitch-enum -Werror`)
-across all eleven targets, and runs `test/gate.sh`, `test/review.sh`,
-`build/fronttool` and `build/pathtool`. Counts: 34 examples (0 failed), 16
-parse refusals, 147 check refusals, 8 kit-only refusals, 1 time hint, 130
-evals, 1 build check, 34 IR lowerings, 7 IR refusals, 2 golden IR lowerings, 3
-notrap module checks, 10 notrap bad rows (including unguarded `div_u`/`rem_u`
-and `i64.div_s` `0x7F`), 13 ESM bad rows, 12 spine evals, 37 validated and
-`notraptool`-clean Wasm modules (with explicit `--wasm` byte-identical to
-`-o`), 37 `esmtool`-clean and no-`throw` ESM modules (with Flag ABI shape
-verified), 37 `rvtool --check` valid RV64IM ELF64 modules, 3842 four-way
-differential cases (`langc eval` == Wasm == ESM == RISC-V) with 0 mismatches, 0
-traps and 0 throws, 14 `zkcore` rewrite-core checks, 7 `--riscv` IR refusal
-checks (no output file created), 2 deterministic ELF64 byte pins (`natops.elf`,
-`algebra.elf`), 71 RISC-V bad rows (63 mutated ELF rows in
+`build/esmtool`, `build/rvtool`, `build/rvchecktool`, `build/evmtool`,
+`build/storetool`, `build/modeltool`, `build/checkerhashtool`,
+`build/checker_hash.h` and `build/probe/sqlite-probe` with TinyCC (`-std=c99
+-Wall -Werror`), runs Clang syntax and warning checks (`-std=c99 -Wall -Wextra
+-Wswitch-enum -Werror`) across all twelve targets, and runs `test/gate.sh`,
+`test/review.sh`, `build/fronttool` and `build/pathtool`. Counts: 34 examples
+(0 failed), 16 parse refusals, 147 check refusals, 8 kit-only refusals, 1 time
+hint, 130 evals, 1 build check, 34 IR lowerings, 7 IR refusals, 2 golden IR
+lowerings, 3 notrap module checks, 10 notrap bad rows (including unguarded
+`div_u`/`rem_u` and `i64.div_s` `0x7F`), 13 ESM bad rows, 12 spine evals, 37
+validated and `notraptool`-clean Wasm modules (with explicit `--wasm`
+byte-identical to `-o`), 37 `esmtool`-clean and no-`throw` ESM modules (with
+Flag ABI shape verified), 37 `rvtool --check` valid RV64IM ELF64 modules, 3842
+four-way differential cases (`langc eval` == Wasm == ESM == RISC-V) with 0
+mismatches, 0 traps and 0 throws, 14 `zkcore` rewrite-core checks, 7 `--riscv`
+IR refusal checks (no output file created), 2 deterministic ELF64 byte pins
+(`natops.elf`, `algebra.elf`), 71 RISC-V bad rows (63 mutated ELF rows in
 `test/rvcheck/expect.txt` plus 8 CLI/file rows), 28 in-process + 2 `--cli`
 `build/rvchecktool` rows, the SQLite `3.54.1` probe (`user_version 1`, `tables
 6`, `defs 1`, `foreign_keys 1`), 29 store checks (all S3 to S7 checks, 143
 `build/modeltool` checks with 0 failed, and target backend R1 static scan over
-`src/wasm.c`, `src/esm.c` and `src/riscv.c`), the dash scan (0 U+2013 or U+2014
-outside `design/DESIGN.md`), review regressions, domain regressions
+`src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c` and `src/base/keccak.c`),
+8 EVM CLI refusals and refused-build output-preservation checks, 2 EVM
+creation-hex byte pins (0 mismatches), 54 in-process EVM suite checks, 42 EVM
+bad bytecode and hex rows (36 in-process + 6 CLI `verify`), 21 EVM `txn/v1`
+`calldata` and integration checks (two live multi-repoint `graft-lang/txn/v1`
+documents plus 3 `calldata` refusals), 10 Constantinople geth `evm`
+differential checks (skips cleanly if `evm` absent), the dash scan (0 U+2013
+or U+2014 outside `design/DESIGN.md`), review regressions, domain regressions
 (`build/fronttool`) and path regressions (`build/pathtool`), with 0 failures.
 
-The S8 slice (`Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4` all (a), R1) adds the SP1
+The S9 slice (`Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4` all (a), R1) adds the
+chain-agnostic Constantinople EVM anchor proof-form backend `src/evm.{c,h}`
+and `src/base/keccak.{c,h}` (two-pass assembler, 493-byte creation image with
+runtime offset 82 and 411-byte runtime, slots 0..2 for root/owner/count, name
+map `keccak256(key . uint256(3))`, strict ABI `anchor(bytes32,bytes32,
+bytes32[3][])` with 1..64 row cap and views `root()`/`count()`/`owner()`/
+`nameHash(bytes32)`, `LOG2 Anchored`, total `GraftError(uint256)` codes 1..5,
+closed Constantinople opcode allowlist with no `PUSH0`, static `PUSH2` jumps),
+wires `langc [--kit] build PROG --evm -o OUT` in `src/main.c` via sibling temp
+file `.graft-evm.XXXXXX` plus rename preserving existing `OUT` on refusal
+(refusing `--evm` with `--wasm`, `--esm`, `--riscv`, `--runtime` or `--txn` as
+`USAGE` exit 2, keeping `CHECKER_FILES` untouched), implements
+`test/evmtool.c` (`build/evmtool`: independent static verifier, 256-bit
+in-process subset interpreter, selector/Keccak/byte pins, bad bytecode rows,
+`calldata TXN` and `txn-run` over `graft-lang/txn/v1`), adds `build/evmtool`
+and its `check-clang` row in `Makefile`, and extends `test/gate.sh` with the
+S9 CLI/emission/suite/bad/txn/geth-differential rows and R1 static scans over
+`src/evm.c` and `src/base/keccak.c`.
+
+The S8 slice (`cba72f3`, `Q-S1-7 (a)`, `Q-S8-1` to `Q-S8-4` all (a), R1) adds the SP1
 v6.3.1 RV64IM ELF64 proof-form backend `src/riscv.{c,h}` (ported and adapted
 from `notary-lang` with `DIV` by 0 returning the dividend matching Wasm/ESM,
 `MOD` by 0 returning 0, Wasm static heap policy, `GRAFT` `PT_NOTE` `namesz` 6

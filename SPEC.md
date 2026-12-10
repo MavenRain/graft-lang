@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S8 (milestones M0 and M1 complete; M2 S7 T1 run targets and S8 T2 `--riscv` proof form complete).
+Status: draft at slice S9 (milestones M0, M1 and M2 complete; M2 completes S7 T1 run targets, S8 T2 `--riscv` and S9 T2 `--evm`).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -236,9 +236,31 @@ slices S7 to S9 implement five targets (T1 targets `--wasm`, `--esm` and
   `checkMid`, `checkOff`) plus refusal `test/ir/zkloop.lang`; gated by
   `build/rvtool`, `build/rvchecktool`, 71 bad rows (`test/rvcheck/expect.txt`
   plus 8 CLI/file rows), 2 ELF byte pins and the 4-way differential grid.
-- T2 `--evm`: chain-agnostic EVM anchor bytecode (`Q-S1-8 (a)`) with
-  fixed-size storage slots anchoring codebase root hashes and name repoints
-  and total ABI error return data (S9).
+- T2 `--evm`: `langc [--kit] build PROG --evm -o OUT` (`src/evm.{c,h}`,
+  `src/base/keccak.{c,h}`, `Q-S1-8 (a)`, `Q-S9-1` to `Q-S9-4` all (a));
+  deterministic chain-agnostic Constantinople EVM creation and runtime
+  bytecode (493 bytes creation, runtime offset 82, 411 bytes runtime, written
+  as lowercase hex plus one trailing newline via sibling temp file
+  `.graft-evm.XXXXXX` and rename so refused builds keep any existing `OUT`;
+  combining `--evm` with `--wasm`, `--esm`, `--riscv`, `--runtime` or `--txn`
+  is refused with `USAGE` exit 2); constructor checks zero callvalue (code 3)
+  and `CODESIZE == size + 32` (code 2), storing the 32-byte genesis root in
+  slot 0 and deployer `CALLER` in slot 1; slot 2 holds the anchor count and
+  the name map stores the latest hash at `keccak256(key . uint256(3))` for
+  off-chain `key = SHA-256("graft-lang/name/v1\0" || be64(|ns|) || ns ||
+  be64(|name|) || name)`; strict ABI `anchor(bytes32,bytes32,bytes32[3][])`
+  (`d6cc9a68`, `1 <= n <= 64`, offset `0x60`, exact size `132 + 96 * n`,
+  owner-only root CAS on slot 0, `LOG2 Anchored(bytes32,bytes32,uint256)`
+  with `topic1 = post` and data `base || count`, `STOP`) and views `root()`
+  (`ebf0c717`), `count()` (`06661abd`), `owner()` (`8da5cb5b`) and
+  `nameHash(bytes32)` (`2d3e7ae6`); every refusal reverts with 36 bytes
+  `sel(GraftError(uint256)) || uint256(code)` (`697b9a96`, codes 1..5);
+  closed Constantinople opcode allowlist (zero `PUSH0`, `INVALID`,
+  `SELFDESTRUCT`, `DELEGATECALL`, `CALL*`, `CREATE*`, `TLOAD`, `TSTORE`,
+  `MCOPY`), static `PUSH2` jumps to instruction-boundary `JUMPDEST`s,
+  EIP-170/3860 size limits; gated by `build/evmtool` (`verify`, `suite`,
+  `calldata`, `txn-run`, 42 bad rows, 2 byte pins) and optional Constantinople
+  geth `evm` differential (skips cleanly if `evm` absent).
 
 | Type | Encoding |
 |---|---|
@@ -249,7 +271,7 @@ slices S7 to S9 implement five targets (T1 targets `--wasm`, `--esm` and
 | `Real` | Exact signed 64-bit integer dot product (M3; no float on any target) |
 | `Code`, `Codebase` | 32-byte definition hashes and canonical AST blobs in `graft.db` (`defs`, `refs`, `names`, `checks`, `vectors`, `txlog`); `--txn` encodes updates as one JSON object |
 | `Eq`, `Path`, `PathP`, `Glue` proofs | Erased completely at run time after S2 deletes proof trap flags (T-2) |
-| Anchor state (`--evm`) | Fixed storage slots for 32-byte codebase root hash and name repoint entries (S9, `Q-S1-8 (a)`) |
+| Anchor state (`--evm`) | Fixed storage slots: slot 0 current 32-byte SHA-256 root, slot 1 owner (`CALLER`), slot 2 anchor count, name map `keccak256(key . uint256(3))` (`Q-S1-8 (a)`, `Q-S9-2 (a)`) |
 
 ## 8. Host and target
 
@@ -541,8 +563,9 @@ O20 records the host CLI gap found by the probe.
   `langc` accepted one file only, rejected `import` and `--json`, and output
   text or Wasm only. Database verbs (`add`, `rename`, `export`, `query`) are
   implemented in S3; S7 implemented T1 targets (`--wasm`, `--esm`, `--txn` and
-  `apply-txn`); T2 proof forms come in S8 (`--riscv`) and S9 (`--evm`), and
-  agent verbs come in S10 (`fmt`, `check --json`, `mcp`).
+  `apply-txn`); T2 proof forms were implemented in S8 (`--riscv`) and S9
+  (`--evm`), completing M2; agent verbs come in S10 (`fmt`, `check --json`,
+  `mcp`).
 - O21 (`Q-S4-2`). Law L1 on the HIT `Code` for `embed`, `mu` and `top_k`.
   RULED 2026-12-09 (USER): (a) `Vec` and `Real` get total builtin set
   proofs (`vecIsSet`, `realIsSet`: finite data with decidable equality);
@@ -564,6 +587,16 @@ O20 records the host CLI gap found by the probe.
   v6.3.1 SHA-256 public-value commit epilogue, `examples/zkcore.lang` Nat-word
   rewrite core and `test/ir/zkloop.lang` refusal). RULED 2026-12-10 (USER):
   all (a) (`docs/PLAN.md` sections 1, 8 and 11). Implemented in S8.
+- O25 (`Q-S9-1` to `Q-S9-4`). S9 T2 proof form `--evm` (`langc build PROG
+  --evm -o OUT`, lowercase hex + newline via temp+rename, 32-byte genesis root
+  constructor argument; owner-only root CAS in slot 0, owner slot 1, count
+  slot 2, name map `keccak256(key . 3)`, `LOG2 Anchored`; strict ABI `anchor`
+  1..64 rows + `root`/`count`/`owner`/`nameHash` and total
+  `GraftError(uint256)` revert codes 1..5; Constantinople opcode allowlist
+  with no `PUSH0`, static `PUSH2` jumps, `build/evmtool` verifier + in-process
+  interpreter + `calldata TXN` + optional geth `evm` differential). RULED
+  2026-12-10 (USER): all (a) (`docs/PLAN.md` sections 1, 8 and 11).
+  Implemented in S9.
 
 ## 10. Milestones
 
@@ -574,16 +607,19 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M2 S8 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+Status (M2 S9 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
 `fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`) and M2
-S7 (`479819a`) are complete. S8 adds the SP1 v6.3.1 RV64IM ELF64 proof form
-`--riscv` under rulings `Q-S8-1` to `Q-S8-4` (all (a)): `src/riscv.{c,h}`
-emitting deterministic ELF64 images with `GRAFT` `PT_NOTE`, six pinned SP1
-syscalls, 16-byte `[status, value]` SHA-256 commitment epilogue, total DIV/0 =
-x and MOD/0 = 0, and static heap bounds; `test/rvtool.c`, `test/rvchecktool.c`
-and `test/rvcheck/expect.txt` (71 bad rows, 28 in-process + 2 `--cli` rows, 2
-ELF byte pins); `examples/zkcore.lang` (Nat-word rewrite core) and
-`test/ir/zkloop.lang` refusal; 37 valid modules across Wasm, ESM and RISC-V
-with 3842 4-way differential cases (0 mismatches, 0 traps, 0 throws); and R1
-static scans across `src/db/`, `src/model/`, `src/wasm.c`, `src/esm.c` and
-`src/riscv.c`. S9 (`--evm` chain-agnostic EVM anchor bytecode) is next.
+(S7 `479819a`, S8 `cba72f3`, S9 staged) are complete. S9 adds the
+chain-agnostic Constantinople EVM anchor proof form `--evm` under rulings
+`Q-S9-1` to `Q-S9-4` (all (a)): `src/evm.{c,h}` and `src/base/keccak.{c,h}`
+emitting deterministic creation and runtime bytecode (493 bytes creation,
+runtime offset 82, 411 bytes runtime) with slots 0..2 (root, owner, count),
+name map `keccak256(key . 3)`, strict ABI `anchor` (1..64 rows) + views,
+`LOG2 Anchored`, total `GraftError(uint256)` revert codes 1..5, closed
+Constantinople opcode allowlist (no `PUSH0`) and static `PUSH2` jumps;
+`test/evmtool.c` providing independent verification, an in-process subset
+interpreter, `calldata TXN` / `txn-run` integration over `graft-lang/txn/v1`,
+54 suite checks, 42 bad rows, 21 txn integration checks, 2 byte pins, 8 CLI
+refusals and optional Constantinople geth `evm` differential (10 checks); and
+R1 static scans extended to `src/evm.c` and `src/base/keccak.c`. Milestone M3
+starts next with S10 (`langc fmt`, `langc check --json`, `langc mcp`).
