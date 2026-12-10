@@ -430,6 +430,94 @@ static int run_add_custom(const char *db_path, const char *ns, const char *file_
   return rc;
 }
 
+static int run_rewrite_block(const char *db_path, const char *ns,
+                             const char *target_name, const char *file_path) {
+  char *text = NULL;
+  size_t len = 0u;
+  Arena arena;
+  DeclList decls;
+  Machine m;
+  Diag diag;
+  sqlite3 *db = NULL;
+  SwapCtx ctx;
+  StoreTargetSnap snap;
+  StoreRewriteOpts opts;
+  int found = 0;
+  int rc = 1;
+  if (!read_all(file_path, &text, &len)) return 1;
+  arena_init(&arena, (size_t)128 << 20);
+  diag_init(&diag);
+  if (front_load(&arena, file_path, text, len, &decls, &diag)
+      && check_program(&arena, &decls, &m, &diag, CHECK_GUEST)
+      && db_open(&db, db_path, DB_OPEN_WRITE) == DB_OK) {
+    if (store_lookup_name(db, ns, target_name, snap.hash, &found) == SQLITE_OK && found) {
+      sqlite3_exec(db,
+        "CREATE TEMP TRIGGER block_txlog BEFORE INSERT ON main.txlog"
+        " BEGIN SELECT RAISE(ABORT, 'blocked'); END;", NULL, NULL, NULL);
+      snap.name = target_name;
+      memset(&opts, 0, sizeof opts);
+      opts.targets = &snap;
+      opts.target_count = 1u;
+      opts.law_cost = 1u;
+      memset(&ctx, 0, sizeof ctx);
+      ctx.arena = &arena;
+      ctx.path = file_path;
+      ctx.text = text;
+      ctx.len = len;
+      ctx.mode = CHECK_GUEST;
+      rc = store_rewrite(db, ns, &m, CHECKER_HASH, &opts, swap_recheck, &ctx, stdout);
+    }
+    db_close(db);
+  }
+  arena_release(&arena);
+  free(text);
+  return rc;
+}
+
+static int run_seed_vec(const char *db_path, const char *ns, const char *name,
+                        const char *tpl_path, const char *axis_s, const char *val_s) {
+  static const char DEFAULT_MODEL_ID[] = "hf.co/brandtcormorant/CodeRankEmbed-Q8_0-GGUF:Q8_0";
+  char *tpl_bytes = NULL;
+  size_t tpl_len = 0u;
+  unsigned char model_hash[SHA256_DIGEST];
+  unsigned char def_hash[TREE_HASH_BYTES];
+  unsigned char vec[STORE_VEC_BYTES];
+  Sha256Ctx sha;
+  sqlite3 *db = NULL;
+  long axis;
+  long val;
+  char *end1 = NULL;
+  char *end2 = NULL;
+  int found = 0;
+  int rc;
+  axis = strtol(axis_s, &end1, 10);
+  val = strtol(val_s, &end2, 10);
+  if (end1 == axis_s || *end1 != '\0' || end2 == val_s || *end2 != '\0'
+      || axis < 0 || axis >= 768 || val < -32767 || val > 32767)
+    return 2;
+  if (!read_all(tpl_path, &tpl_bytes, &tpl_len)) return 1;
+  sha256_init_tag(&sha, "graft-lang/model-hash/v1");
+  sha256_update(&sha, (const unsigned char *)DEFAULT_MODEL_ID, strlen(DEFAULT_MODEL_ID) + 1u);
+  if (tpl_len > 0u) sha256_update(&sha, (const unsigned char *)tpl_bytes, tpl_len);
+  sha256_final(&sha, model_hash);
+  free(tpl_bytes);
+  if (db_open(&db, db_path, DB_OPEN_WRITE) != DB_OK) return 1;
+  rc = store_lookup_name(db, ns, name, def_hash, &found);
+  if (rc != SQLITE_OK || !found) {
+    db_close(db);
+    return 1;
+  }
+  memset(vec, 0, sizeof vec);
+  {
+    uint16_t u = (uint16_t)(int16_t)val;
+    vec[2u * (uint32_t)axis] = (unsigned char)(u & 0xffu);
+    vec[2u * (uint32_t)axis + 1u] = (unsigned char)((u >> 8u) & 0xffu);
+  }
+  rc = store_vector_put(db, def_hash, model_hash, vec);
+  db_close(db);
+  return rc == SQLITE_OK ? 0 : 1;
+}
+
 static int run_check_valid(const char *db_path, const char *h_hex, const char *c_hex) {
   unsigned char h[SHA256_DIGEST];
   unsigned char c[SHA256_DIGEST];
@@ -949,6 +1037,63 @@ static int run_review(const char *dir) {
     if (!ok) fprintf(stderr, "review fail: eq-1/2/6/7/8/9\n");
   }
 
+  /* S6: host top-k exact M3/D2 tie-break order (score desc, hash asc, truncate k). */
+  if (ok) {
+    char dbp[512];
+    sqlite3 *db = NULL;
+    unsigned char mh[TREE_HASH_BYTES];
+    unsigned char h_low[TREE_HASH_BYTES];
+    unsigned char h_mid[TREE_HASH_BYTES];
+    unsigned char h_hi[TREE_HASH_BYTES];
+    unsigned char v_same[STORE_VEC_BYTES];
+    unsigned char v_best[STORE_VEC_BYTES];
+    unsigned char v_q[STORE_VEC_BYTES];
+    unsigned char dummy[4] = {0x01, 0x02, 0x03, 0x04};
+    StoreTopK topk;
+    memset(mh, 0x33, sizeof mh);
+    memset(h_low, 0x10, sizeof h_low);
+    memset(h_mid, 0x50, sizeof h_mid);
+    memset(h_hi, 0x90, sizeof h_hi);
+    memset(v_same, 0, sizeof v_same);
+    memset(v_best, 0, sizeof v_best);
+    memset(v_q, 0, sizeof v_q);
+    /* Lane 0: q=100, same=10 (score 1000), best=50 (score 5000). */
+    v_q[0] = 100u;
+    v_same[0] = 10u;
+    v_best[0] = 50u;
+    snprintf(dbp, sizeof dbp, "%s/rev-s6-topk.db", dir);
+    remove(dbp);
+    ok = db_open(&db, dbp, DB_OPEN_WRITE) == DB_OK;
+    ok = ok && exec_blob2(db, "INSERT INTO defs (hash, kind, tree, type_hash) VALUES (?1, 'term', ?2, NULL)", h_hi, TREE_HASH_BYTES, dummy, 4) == SQLITE_DONE;
+    ok = ok && exec_blob2(db, "INSERT INTO defs (hash, kind, tree, type_hash) VALUES (?1, 'term', ?2, NULL)", h_low, TREE_HASH_BYTES, dummy, 4) == SQLITE_DONE;
+    ok = ok && exec_blob2(db, "INSERT INTO defs (hash, kind, tree, type_hash) VALUES (?1, 'term', ?2, NULL)", h_mid, TREE_HASH_BYTES, dummy, 4) == SQLITE_DONE;
+    {
+      sqlite3_stmt *st = NULL;
+      const char *nms[3] = {"z_tie_low", "a_tie_hi", "m_best"};
+      const unsigned char *hs[3] = {h_low, h_hi, h_mid};
+      const unsigned char *vs[3] = {v_same, v_same, v_best};
+      int ti;
+      for (ti = 0; ok && ti < 3; ti++) {
+        ok = sqlite3_prepare_v2(db, "INSERT INTO names (namespace, name, hash) VALUES ('tk', ?1, ?2)", -1, &st, NULL) == SQLITE_OK
+            && sqlite3_bind_text(st, 1, nms[ti], -1, SQLITE_STATIC) == SQLITE_OK
+            && sqlite3_bind_blob(st, 2, hs[ti], (int)TREE_HASH_BYTES, SQLITE_STATIC) == SQLITE_OK
+            && sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_finalize(st);
+        st = NULL;
+        ok = ok && store_vector_put(db, hs[ti], mh, vs[ti]) == SQLITE_OK;
+      }
+    }
+    memset(&topk, 0, sizeof topk);
+    ok = ok && store_topk_vectors(db, "tk", mh, v_q, 2u, &topk) == SQLITE_OK
+        && topk.count == 2u
+        && strcmp(topk.items[0].name, "m_best") == 0 && topk.items[0].score == 5000
+        && strcmp(topk.items[1].name, "z_tie_low") == 0 && topk.items[1].score == 1000
+        && memcmp(topk.items[1].hash, h_low, TREE_HASH_BYTES) == 0;
+    store_topk_free(&topk);
+    db_close(db);
+    if (!ok) fprintf(stderr, "review fail: s6 topk order\n");
+  }
+
   fclose(sink);
   if (ok) puts("review regressions ok");
   return ok ? 0 : 1;
@@ -969,6 +1114,10 @@ int main(int argc, char **argv) {
   if (argc == 6 && strcmp(argv[1], "tx") == 0) return run_tx(argv[2], argv[3], argv[4], argv[5]);
   if (argc == 5 && strcmp(argv[1], "block-txlog") == 0)
     return run_add_custom(argv[2], argv[3], argv[4], CHECKER_HASH, 1);
+  if (argc == 6 && strcmp(argv[1], "rewrite-block") == 0)
+    return run_rewrite_block(argv[2], argv[3], argv[4], argv[5]);
+  if (argc == 8 && strcmp(argv[1], "seed-vec") == 0)
+    return run_seed_vec(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
   if (argc == 6 && strcmp(argv[1], "checker-swap") == 0) {
     unsigned char custom[SHA256_DIGEST];
     if (!parse_hex64(argv[5], custom)) return 2;

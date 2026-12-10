@@ -69,6 +69,12 @@ ModelFault apply_extract_tags(const char *resp, size_t len,
  * Returns APPLY_CHECK_OK, APPLY_CHECK_OFF_PHI or APPLY_CHECK_ON_PHI. */
 ApplyCheck apply_check_l2(const ApplyInput *in, const char *cand, size_t cand_len);
 
+/* Deterministic splice fallback with no network call (S6, M2, L2).
+ * Builds prefix + snippet + suffix, verifies both L2 boundary equations via
+ * apply_check_l2, sets source = APPLY_SRC_SPLICE and fault = MODEL_OK.
+ * Returns 1 when OUT->code is populated, 0 on invalid arguments or OOM. */
+int apply_splice(const ApplyInput *in, ApplyResult *out);
+
 /* Calls FastApply-1.5B via POST /api/generate with fastapply.prompt, checks
  * tags and both L2 boundary equations, and falls back to the deterministic
  * splice on any transport fault, bad JSON, missing tags or L2 violation.

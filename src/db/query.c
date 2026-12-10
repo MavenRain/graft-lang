@@ -42,10 +42,10 @@
 /* Type hash of defs row ?1. */
 #define QUERY_TYPE_SQL "SELECT type_hash FROM defs WHERE hash = ?1"
 
-/* Named term defs whose type_hash is ?1 (uses index defs_type). */
+/* Named term or equiv defs whose type_hash is ?1 (uses index defs_type). */
 #define QUERY_SIG_SQL \
   "SELECT n.namespace, n.name, d.hash FROM defs d CROSS JOIN names n ON n.hash = d.hash" \
-  " WHERE d.kind = 'term' AND d.type_hash = ?1 ORDER BY n.namespace, n.name, d.hash"
+  " WHERE d.kind IN ('term','equiv') AND d.type_hash = ?1 ORDER BY n.namespace, n.name, d.hash"
 
 /* Transaction history: all rows, by name, or by ns:name. */
 #define QUERY_HISTORY_ALL_SQL \

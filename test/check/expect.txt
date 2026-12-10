@@ -143,3 +143,5 @@ s4-kit-realof.lang REFUSE_KIT
 s4-apply-l2-bad.lang PATH_END
 s4-apply-fill-end.lang PATH_END
 s4-embed-wrong-path.lang PATH_END
+s6-unproved-equiv.lang PATH_END
+s6-axiom-equiv.lang REFUSE_AXIOM

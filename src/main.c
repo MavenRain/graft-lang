@@ -22,6 +22,7 @@
 #include "model/bind.h"
 #include "model/embed.h"
 #include "model/model.h"
+#include "model/rewrite.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 30)
@@ -37,6 +38,7 @@ typedef enum {
   CMD_EXPORT,
   CMD_QUERY,
   CMD_APPLY,
+  CMD_REWRITE,
 } Command;
 
 typedef struct {
@@ -63,6 +65,13 @@ typedef struct {
   size_t phi_len;
   int has_phi_off;
   int has_phi_len;
+  /* S6 atomic rewrite options (M4, M5, Q-S6-4 (a)). */
+  const char *rewrite_query;
+  size_t rewrite_k;
+  int has_rewrite_k;
+  const char *apply_url;
+  const char *apply_model;
+  const char *apply_template;
 } Options;
 
 static const struct {
@@ -79,6 +88,7 @@ static const struct {
   {"export", CMD_EXPORT},
   {"query", CMD_QUERY},
   {"apply", CMD_APPLY},
+  {"rewrite", CMD_REWRITE},
 };
 
 static int usage(FILE *err) {
@@ -92,6 +102,7 @@ static int usage(FILE *err) {
         "       langc [--kit] export DB DIR\n"
         "       langc [--kit] query DB KIND [ARG]\n"
         "       langc [--kit] apply --url URL --orig FILE --snippet FILE --phi-off N --phi-len N [--model ID] [--template PATH]\n"
+        "       langc [--kit] rewrite DB FILE --query NAME --k N [--apply-url URL] [--apply-model ID] [--apply-template PATH] [--embed-url URL] [--embed-model ID] [--embed-template PATH]\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -208,6 +219,39 @@ static int parse_apply_options(int argc, char **argv, Options *opt, Diag *diag) 
   return 1;
 }
 
+static int parse_rewrite_options(int argc, char **argv, Options *opt, Diag *diag) {
+  int i;
+  if (argc < 4) return diag_fail(diag, "USAGE", NULL, "rewrite needs DB FILE --query NAME --k N");
+  opt->db_path = argv[2];
+  opt->prog_path = argv[3];
+  for (i = 4; i < argc; i++) {
+    if (strcmp(argv[i], "--query") == 0 && i + 1 < argc) {
+      opt->rewrite_query = argv[++i];
+    } else if (strcmp(argv[i], "--k") == 0 && i + 1 < argc) {
+      if (!parse_size_arg(argv[++i], &opt->rewrite_k) || opt->rewrite_k > UINT32_MAX)
+        return diag_fail(diag, "USAGE", NULL, "bad --k value");
+      opt->has_rewrite_k = 1;
+    } else if (strcmp(argv[i], "--apply-url") == 0 && i + 1 < argc) {
+      opt->apply_url = argv[++i];
+    } else if (strcmp(argv[i], "--apply-model") == 0 && i + 1 < argc) {
+      opt->apply_model = argv[++i];
+    } else if (strcmp(argv[i], "--apply-template") == 0 && i + 1 < argc) {
+      opt->apply_template = argv[++i];
+    } else if (strcmp(argv[i], "--embed-url") == 0 && i + 1 < argc) {
+      opt->model_url = argv[++i];
+    } else if (strcmp(argv[i], "--embed-model") == 0 && i + 1 < argc) {
+      opt->model_id = argv[++i];
+    } else if (strcmp(argv[i], "--embed-template") == 0 && i + 1 < argc) {
+      opt->model_template = argv[++i];
+    } else {
+      return diag_fail(diag, "USAGE", NULL, "unknown rewrite argument '%s'", argv[i]);
+    }
+  }
+  if (opt->rewrite_query == NULL || opt->rewrite_query[0] == '\0' || !opt->has_rewrite_k)
+    return diag_fail(diag, "USAGE", NULL, "rewrite needs --query NAME --k N");
+  return 1;
+}
+
 static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
   memset(opt, 0, sizeof *opt);
   if (argc < 3 || !find_command(argv[1], &opt->command)) {
@@ -252,6 +296,8 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       return 1;
     case CMD_APPLY:
       return parse_apply_options(argc, argv, opt, diag);
+    case CMD_REWRITE:
+      return parse_rewrite_options(argc, argv, opt, diag);
   }
   return 0;
 }
@@ -426,6 +472,35 @@ static int add_command(const Options *opt, Arena *arena, Diag *diag) {
   free(vec_items);
   db_close(db);
   return rc;
+}
+
+static int rewrite_command(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0u;
+  const char *ns = file_namespace(arena, opt->prog_path);
+  RewriteRequest req;
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  if (ns == NULL) {
+    store_fault_line(stdout, "rewrite", NULL, "", "bad namespace", STORE_KIND_DEFINITION);
+    return 1;
+  }
+  memset(&req, 0, sizeof req);
+  req.db_path = opt->db_path;
+  req.ns = ns;
+  req.prog_path = opt->prog_path;
+  req.proposal_text = text;
+  req.proposal_len = len;
+  req.query_name = opt->rewrite_query;
+  req.k = (uint32_t)opt->rewrite_k;
+  req.mode = opt->mode;
+  req.checker_hash = CHECKER_HASH;
+  req.apply_url = opt->apply_url;
+  req.apply_model = opt->apply_model;
+  req.apply_template = opt->apply_template;
+  req.embed_url = opt->model_url;
+  req.embed_model = opt->model_id;
+  req.embed_template = opt->model_template;
+  return model_rewrite_run(NULL, &req, arena, stdout);
 }
 
 typedef struct {
@@ -641,6 +716,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_EXPORT:
     case CMD_QUERY:
     case CMD_APPLY:
+    case CMD_REWRITE:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -665,6 +741,8 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
       return query_command(opt, arena, diag);
     case CMD_APPLY:
       return apply_command(opt, arena, diag);
+    case CMD_REWRITE:
+      return rewrite_command(opt, arena, diag);
     case CMD_CHECK:
     case CMD_EVAL:
     case CMD_IR:
@@ -689,6 +767,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_EXPORT:
     case CMD_QUERY:
     case CMD_APPLY:
+    case CMD_REWRITE:
       break;
   }
   return run_target(opt, &machine, diag);

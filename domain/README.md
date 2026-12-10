@@ -1,9 +1,10 @@
 # Domain slot
 
-In S4 the domain holds the Cubical TT kernel prelude and IR test families
-plus the `graft-lang` model-free base signature (`Kind`, `Entry`, `Addr`,
+In S6 the domain holds the Cubical TT kernel prelude and IR test families
+plus the `graft-lang` base signature (`Kind`, `Entry`, `Addr`,
 `AddrRegion`, `Code`, `CodeTok`, `CodeNorm`, `Meaning`, `Codebase`, `TopK`,
-`Hits (bound)` and their base operations).
+`Hits (bound)` and their base operations, including `meaningCode`,
+`embedMeaning`, `muRange` and `rewriteMeaning` for L3).
 `domain/domain.lang` holds the domain. At build time, `tcc -run
 gen/embed.c` copies it into `build/domain.c`, so the domain is part of
 `build/langc`. `langc` loads the domain first, then the program.
@@ -68,16 +69,17 @@ top of the S2 cubical baseline (`Q-S1-11 (b)`, `Q-S2-1 (a)`):
 | `Addr`, `AddrRegion`, `addrAt` | Canonical AST address spine (`addrDepth`, guest `addrAt : Size -> Addr`) and `Bag Addr` region carrier for face formulas `phi` | `Q-S1-2 (a)` |
 | `Code`, `CodeTok`, `CodeNorm`, `codeNorm` | Cubical cell (`codeLeaf`, `codeAtom`, `codeNode`, `codeAssoc`, `codeSquash`, `codeIsSet`) and assoc-normal-form fold `codeNorm` (`codeAssoc` case `refl`) | `Q-S1-4 (a)`, `Q-S4-2 (a)` |
 | `realIsSet`, `vecIsSet`, `embed` | Total set proofs for builtin `Real`/`Vec` and M1 stub `embed : Code -> Vec` (`embedNorm (codeNorm c)`) | M1, M3, `Q-S4-1 (a)`, `Q-S4-2 (a)` |
-| `Meaning`, `mu` | Set-truncated semantic denotation (`makeMeaning`, `meaningSquash`, `meaningIsSet`, `meaningNorm`) and core fold `mu : Code -> Meaning` | `Q-S1-1 (a)`, `Q-S4-2 (a)` |
-| `Codebase`, `range` | Codebase collection (`makeCodebase`, `cbEmpty`, `cbAdd`) and `range : Codebase -> FreeMon Code` | M4, `Q-S4-1 (a)` |
+| `Meaning`, `mu`, `meaningCode` | Set-truncated semantic denotation (`makeMeaning`, `meaningSquash`, `meaningIsSet`, `meaningNorm`), core fold `mu : Code -> Meaning` and section `meaningCode : Meaning -> Code` (folding `CodeNorm` into right-associated `Code` via `codeEndoIsSet`/`normCodeBox`) | `Q-S1-1 (a)`, `Q-S4-2 (a)`, D3 |
+| `Codebase`, `range`, `muRange` | Codebase collection (`makeCodebase`, `cbEmpty`, `cbAdd`), `range : Codebase -> FreeMon Code` and `muRange : Codebase -> FreeMon Meaning` | M4, `Q-S4-1 (a)`, D3 |
 | `TopK`, `retrieve`, `Hits (bound : Nat)` | Indexed static-bound top-`k` family `TopK : Size -> Type 0` (`topKEmpty`, `topKCons`, `topKItems`, `topKLen`), `retrieve` over builtin `top_k` and `sim`, plus S2 `Hits (bound)` | `Q-S1-5 (a)`, `Q-S4-1 (a)` |
-| `applyFill`, `compPath`, `compPathAssoc`, `rewrite` | Cubical `hcomp` box filler paired with builtin `apply`/`codeOn`/`codeOff` (M2/L2), path composition/associativity (L4) and pure model-free `rewrite` (M4/M5) | M2, M4, M5 |
+| `applyFill`, `compPath`, `compPathAssoc`, `rewrite`, `rewriteMeaning` | Cubical `hcomp` box filler paired with builtin `apply`/`codeOn`/`codeOff` (M2/L2), path composition/associativity (L4), pure model-free `rewrite` (M4/M5) and meaning-level `rewriteMeaning` (`embedMeaning`, `fmMap mu . rewriteEntries . fmMap meaningCode`, L3) | M2, M4, M5, `Q-S6-1 (a)`, D3 |
 
-`examples/base-signature.lang`, `examples/sim-bounds.lang`,
-`examples/codebase.lang`, `examples/laws.lang`, `test/check/s4-*.lang`,
-`test/check/domain-name.lang`, `test/check/codebase-path-end.lang`,
-`test/check/hits-bound.lang`, `test/ir/base-sim.lang`, `test/ir/spine.lang`
-and `test/eval/expect.txt` test these declarations.
+`examples/base-signature.lang`, `examples/laws-s6.lang`,
+`examples/sim-bounds.lang`, `examples/codebase.lang`, `examples/laws.lang`,
+`test/check/s4-*.lang`, `test/check/s6-*.lang`, `test/check/domain-name.lang`,
+`test/check/codebase-path-end.lang`, `test/check/hits-bound.lang`,
+`test/ir/base-sim.lang`, `test/ir/spine.lang` and `test/eval/expect.txt` test
+these declarations.
 
 ## The IR test families
 

@@ -764,6 +764,162 @@ if [ "$r_e1" -ne 0 ] || [ "$r_e2" -ne 0 ] || [ "$r_e3" -ne 0 ] ||
   fail=$((fail + 1))
 fi
 
+# S6 row 21: L1 to L5 laws suite equiv classification (Path Code, Equiv, ua/Glue)
+# and export -> add round-trip preserving both hashes and defs.kind = 'equiv'.
+storechecks=$((storechecks + 1))
+mkdir -p "$tmp/s6-laws-exp"
+r_l1=0; build/langc add "$tmp/s6-laws.db" examples/laws-s6.lang >"$tmp/s6-l1.out" 2>"$tmp/s6-l1.err" || r_l1=$?
+q_eq1=$(build/langc query "$tmp/s6-laws.db" name l5AssocEquiv)
+q_eq2=$(build/langc query "$tmp/s6-laws.db" name l5KindEquiv)
+q_eq3=$(build/langc query "$tmp/s6-laws.db" name l5KindUa)
+q_eq4=$(build/langc query "$tmp/s6-laws.db" name l5CodeIdEquiv)
+q_eq5=$(build/langc query "$tmp/s6-laws.db" name l5CodeUa)
+q_tm1=$(build/langc query "$tmp/s6-laws.db" name a0)
+r_l2=0; build/langc export "$tmp/s6-laws.db" "$tmp/s6-laws-exp" >"$tmp/s6-l2.out" 2>"$tmp/s6-l2.err" || r_l2=$?
+r_l3=0; build/langc add "$tmp/s6-laws-rt.db" "$tmp/s6-laws-exp/laws-s6.lang" >"$tmp/s6-l3.out" 2>"$tmp/s6-l3.err" || r_l3=$?
+build/storetool dump "$tmp/s6-laws.db" >"$tmp/s6-laws.dump"
+build/storetool dump "$tmp/s6-laws-rt.db" >"$tmp/s6-laws-rt.dump"
+rg '^(def|name) ' "$tmp/s6-laws.dump" >"$tmp/s6-laws.dn"
+rg '^(def|name) ' "$tmp/s6-laws-rt.dump" >"$tmp/s6-laws-rt.dn"
+if [ "$r_l1" -ne 0 ] || [ "$r_l2" -ne 0 ] || [ "$r_l3" -ne 0 ] ||
+  ! printf '%s\n' "$q_eq1" | rg -q '"kind":"equiv"' ||
+  ! printf '%s\n' "$q_eq2" | rg -q '"kind":"equiv"' ||
+  ! printf '%s\n' "$q_eq3" | rg -q '"kind":"equiv"' ||
+  ! printf '%s\n' "$q_eq4" | rg -q '"kind":"equiv"' ||
+  ! printf '%s\n' "$q_eq5" | rg -q '"kind":"equiv"' ||
+  ! printf '%s\n' "$q_tm1" | rg -q '"kind":"term"' ||
+  ! cmp -s "$tmp/s6-laws.dn" "$tmp/s6-laws-rt.dn"; then
+  echo "FAIL store S6 equiv roundtrip: rc=($r_l1,$r_l2,$r_l3) eq1=$q_eq1 eq2=$q_eq2 eq3=$q_eq3"
+  fail=$((fail + 1))
+fi
+
+# S6 row 22: CLI atomic rewrite commit, txlog verb 'rewrite', checks.kind = 'law'
+# rows under CHECKER_HASH, and export -> add hash stability after rewrite.
+storechecks=$((storechecks + 1))
+mkdir -p "$tmp/s6-rw-exp" "$tmp/s6-prop"
+cat >"$tmp/rw.lang" <<'EOF'
+def sz1 : Size := szS sz0
+def sz2 : Size := szS sz1
+def a0 : Code := codeAtom sz0
+def a1 : Code := codeAtom sz1
+def a2 : Code := codeAtom sz2
+def target : Code := codeNode (codeNode a0 a1) a2
+def wrap : Code := codeNode target a0
+def lawL1 : Path Vec (embed target) (embed (codeNode a0 (codeNode a1 a2))) := fun (i : I) => embed target
+EOF
+r_rwa=0; build/langc add "$tmp/s6-rw.db" "$tmp/rw.lang" >"$tmp/s6-rwa.out" 2>"$tmp/s6-rwa.err" || r_rwa=$?
+build/storetool seed-vec "$tmp/s6-rw.db" rw target models/coderankembed.prompt 0 20000
+build/storetool seed-vec "$tmp/s6-rw.db" rw a0 models/coderankembed.prompt 1 20000
+build/storetool seed-vec "$tmp/s6-rw.db" rw wrap models/coderankembed.prompt 2 20000
+cat >"$tmp/s6-prop/rw.lang" <<'EOF'
+def target : Code := codeNode a0 (codeNode a1 a2)
+EOF
+r_rw=0; rw_out=$(build/langc rewrite "$tmp/s6-rw.db" "$tmp/s6-prop/rw.lang" --query target --k 1 2>"$tmp/s6-rw.err") || r_rw=$?
+rw_th=$(build/langc query "$tmp/s6-rw.db" name rw:target | awk -F'"' '{print $12}')
+rw_hist=$(build/langc query "$tmp/s6-rw.db" history target)
+build/storetool dump "$tmp/s6-rw.db" >"$tmp/s6-rw.dump"
+r_rwe=0; build/langc export "$tmp/s6-rw.db" "$tmp/s6-rw-exp" >"$tmp/s6-rwe.out" 2>"$tmp/s6-rwe.err" || r_rwe=$?
+r_rwr=0; build/langc add "$tmp/s6-rw-rt.db" "$tmp/s6-rw-exp/rw.lang" >"$tmp/s6-rwr.out" 2>"$tmp/s6-rwr.err" || r_rwr=$?
+build/storetool dump "$tmp/s6-rw-rt.db" >"$tmp/s6-rw-rt.dump"
+rg '^name ' "$tmp/s6-rw.dump" >"$tmp/s6-rw.names"
+rg '^name ' "$tmp/s6-rw-rt.dump" >"$tmp/s6-rw-rt.names"
+if [ "$r_rwa" -ne 0 ] || [ "$r_rw" -ne 0 ] || [ "$r_rwe" -ne 0 ] || [ "$r_rwr" -ne 0 ] ||
+  ! printf '%s\n' "$rw_out" | rg -q '"verb":"rewrite"' ||
+  ! printf '%s\n' "$rw_out" | rg -q '"laws":[1-9]' ||
+  ! printf '%s\n' "$rw_hist" | rg -q '"verb":"rewrite"' ||
+  ! rg -q "^check $rw_th $chash law ok$" "$tmp/s6-rw.dump" ||
+  ! cmp -s "$tmp/s6-rw.names" "$tmp/s6-rw-rt.names"; then
+  echo "FAIL store S6 rewrite commit: rc=($r_rwa,$r_rw,$r_rwe,$r_rwr) out='$rw_out' err='$(head -n 1 "$tmp/s6-rw.err")'"
+  fail=$((fail + 1))
+fi
+
+# S6 row 23: rewrite refusals and full ROLLBACK (not retrieved, type-breaking
+# without dependent update, law violation rollback, block-txlog rollback, bad URL).
+storechecks=$((storechecks + 1))
+build/storetool dump "$tmp/s6-rw.db" >"$tmp/s6-pre.dump"
+build/storetool seed-vec "$tmp/s6-rw.db" rw target models/coderankembed.prompt 0 20000
+build/storetool dump "$tmp/s6-rw.db" >"$tmp/s6-pre.dump"
+mkdir -p "$tmp/s6-r1" "$tmp/s6-r2" "$tmp/s6-r3" "$tmp/s6-r4"
+printf 'def a0 : Code := codeLeaf\n' >"$tmp/s6-r1/rw.lang"
+printf 'def target : Size := sz0\n' >"$tmp/s6-r2/rw.lang"
+printf 'def target : Code := codeAtom sz2\n' >"$tmp/s6-r3/rw.lang"
+cat >"$tmp/s6-r4/rw.lang" <<'EOF'
+def sz1 : Size := szS sz0
+def sz2 : Size := szS sz1
+def a0 : Code := codeAtom sz0
+def a1 : Code := codeAtom sz1
+def a2 : Code := codeAtom sz2
+def target : Code := codeNode (codeNode a0 a1) a2
+EOF
+r_nr=0; out_nr=$(build/langc rewrite "$tmp/s6-rw.db" "$tmp/s6-r1/rw.lang" --query target --k 1 2>/dev/null) || r_nr=$?
+r_tb=0; out_tb=$(build/langc rewrite "$tmp/s6-rw.db" "$tmp/s6-r2/rw.lang" --query target --k 1 2>/dev/null) || r_tb=$?
+r_lv=0; out_lv=$(build/langc rewrite "$tmp/s6-rw.db" "$tmp/s6-r3/rw.lang" --query target --k 1 2>/dev/null) || r_lv=$?
+r_rb=0; out_rb=$(build/storetool rewrite-block "$tmp/s6-rw.db" rw target "$tmp/s6-r4/rw.lang" 2>/dev/null) || r_rb=$?
+r_bu=0; out_bu=$(build/langc rewrite "$tmp/s6-rw.db" "$tmp/s6-prop/rw.lang" --query target --k 1 --apply-url https://127.0.0.1:11434 2>/dev/null) || r_bu=$?
+r_us=0; build/langc rewrite "$tmp/s6-rw.db" "$tmp/s6-prop/rw.lang" --query target 2>/dev/null || r_us=$?
+build/storetool dump "$tmp/s6-rw.db" >"$tmp/s6-post.dump"
+if [ "$r_nr" -ne 1 ] || ! printf '%s\n' "$out_nr" | rg -q '"constraint":"not retrieved","kind":"definition"' ||
+  [ "$r_tb" -ne 1 ] || ! printf '%s\n' "$out_tb" | rg -q '"kind":"type constraint"' ||
+  [ "$r_lv" -ne 1 ] || ! printf '%s\n' "$out_lv" | rg -q '"name":"lawL1","constraint":"re-check: PATH_END","kind":"law"' ||
+  [ "$r_rb" -ne 1 ] || ! printf '%s\n' "$out_rb" | rg -q '"fault":"rewrite".*"kind":"db"' ||
+  [ "$r_bu" -ne 1 ] || ! printf '%s\n' "$out_bu" | rg -q '"kind":"model"' ||
+  [ "$r_us" -ne 2 ] ||
+  ! cmp -s "$tmp/s6-pre.dump" "$tmp/s6-post.dump"; then
+  echo "FAIL store S6 rewrite refusals: rc=($r_nr,$r_tb,$r_lv,$r_rb,$r_bu,$r_us) nr='$out_nr' tb='$out_tb' lv='$out_lv' rb='$out_rb'"
+  fail=$((fail + 1))
+fi
+
+# S6 row 24: L4 two sequential rewrites equal one composed rewrite (hashes and txlog root_hash).
+storechecks=$((storechecks + 1))
+mkdir -p "$tmp/s6-c1" "$tmp/s6-c2" "$tmp/s6-cb"
+cat >"$tmp/comp.lang" <<'EOF'
+def sz1 : Size := szS sz0
+def sz2 : Size := szS sz1
+def a0 : Code := codeAtom sz0
+def a1 : Code := codeAtom sz1
+def a2 : Code := codeAtom sz2
+def x : Code := a0
+def y : Code := a1
+def pairXY : Code := codeNode x y
+EOF
+build/langc add "$tmp/s6-seq.db" "$tmp/comp.lang" >/dev/null
+build/langc add "$tmp/s6-cmp.db" "$tmp/comp.lang" >/dev/null
+build/storetool seed-vec "$tmp/s6-seq.db" comp x models/coderankembed.prompt 0 20000
+build/storetool seed-vec "$tmp/s6-seq.db" comp y models/coderankembed.prompt 0 15000
+build/storetool seed-vec "$tmp/s6-cmp.db" comp x models/coderankembed.prompt 0 20000
+build/storetool seed-vec "$tmp/s6-cmp.db" comp y models/coderankembed.prompt 0 15000
+printf 'def x : Code := a2\n' >"$tmp/s6-c1/comp.lang"
+printf 'def y : Code := a0\n' >"$tmp/s6-c2/comp.lang"
+printf 'def x : Code := a2\ndef y : Code := a0\n' >"$tmp/s6-cb/comp.lang"
+r_sq1=0; build/langc rewrite "$tmp/s6-seq.db" "$tmp/s6-c1/comp.lang" --query x --k 2 >/dev/null 2>"$tmp/s6-sq1.err" || r_sq1=$?
+r_sq2=0; build/langc rewrite "$tmp/s6-seq.db" "$tmp/s6-c2/comp.lang" --query y --k 2 >/dev/null 2>"$tmp/s6-sq2.err" || r_sq2=$?
+r_cmp=0; build/langc rewrite "$tmp/s6-cmp.db" "$tmp/s6-cb/comp.lang" --query x --k 2 >/dev/null 2>"$tmp/s6-cmp.err" || r_cmp=$?
+build/storetool dump "$tmp/s6-seq.db" >"$tmp/s6-seq.dump"
+build/storetool dump "$tmp/s6-cmp.db" >"$tmp/s6-cmp.dump"
+rg '^name ' "$tmp/s6-seq.dump" >"$tmp/s6-seq.names"
+rg '^name ' "$tmp/s6-cmp.dump" >"$tmp/s6-cmp.names"
+seq_root=$(rg '^tx ' "$tmp/s6-seq.dump" | tail -n 1 | awk '{print $3}')
+cmp_root=$(rg '^tx ' "$tmp/s6-cmp.dump" | tail -n 1 | awk '{print $3}')
+seq_rw_tx=$(rg -c '^tx .*"verb":"rewrite"' "$tmp/s6-seq.dump" || echo 0)
+cmp_rw_tx=$(rg -c '^tx .*"verb":"rewrite"' "$tmp/s6-cmp.dump" || echo 0)
+if [ "$r_sq1" -ne 0 ] || [ "$r_sq2" -ne 0 ] || [ "$r_cmp" -ne 0 ] ||
+  [ "$seq_rw_tx" -ne 2 ] || [ "$cmp_rw_tx" -ne 1 ] ||
+  [ -z "$seq_root" ] || [ "$seq_root" != "$cmp_root" ] ||
+  ! cmp -s "$tmp/s6-seq.names" "$tmp/s6-cmp.names"; then
+  echo "FAIL store S6 L4 sequential rewrite composition: rc=($r_sq1,$r_sq2,$r_cmp) tx=($seq_rw_tx,$cmp_rw_tx) roots=($seq_root,$cmp_root)"
+  fail=$((fail + 1))
+fi
+
+# S6 row 25: R1 static scan of src/db/: zero abort, exit, _Exit, assert,
+# float, double, strtod, strtof, getenv or raise.
+storechecks=$((storechecks + 1))
+scan_db=0
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' src/db/ >/dev/null 2>"$tmp/scan-db.err" || scan_db=$?
+if [ "$scan_db" -ne 1 ]; then
+  echo "FAIL store S6 db static scan: rc=$scan_db $(head -n 1 "$tmp/scan-db.err")"
+  fail=$((fail + 1))
+fi
+
 echo "store: $storechecks checks"
 
 rm -rf "$tmp"

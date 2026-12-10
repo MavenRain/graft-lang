@@ -24,6 +24,17 @@ int model_embed_machine(const NetOps *ops, const EmbedConfig *cfg,
                         unsigned char fault_hash_out[TREE_HASH_BYTES],
                         const char **fault_name_out, ModelFault *fault_out);
 
+/* Same as model_embed_machine, skipping definitions whose (def_hash, model_hash)
+ * row is already stored in DB (S6 rewrite: embed only new definitions before
+ * BEGIN IMMEDIATE). DB NULL embeds every ORIGIN_PROGRAM definition. */
+int model_embed_machine_missing(const NetOps *ops, const EmbedConfig *cfg,
+                                Machine *m, CheckMode mode, Arena *arena,
+                                sqlite3 *db,
+                                const unsigned char model_hash[TREE_HASH_BYTES],
+                                StoreVector **items_out, uint32_t *count_out,
+                                unsigned char fault_hash_out[TREE_HASH_BYTES],
+                                const char **fault_name_out, ModelFault *fault_out);
+
 typedef struct {
   unsigned char code_hash[TREE_HASH_BYTES];
   unsigned char def_hash[TREE_HASH_BYTES];

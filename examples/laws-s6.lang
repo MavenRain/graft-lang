@@ -1,0 +1,152 @@
+-- S6 laws L1 to L5 regression suite in guest mode (Q-S6-1 (a), Q-S6-2 (a), Q-S6-3 (a)).
+-- L1: path preservation of embed (for-all and concrete reassociation paths).
+-- L2: boundary equations of apply on entries produced by rewrite (splice, good, fallback).
+-- L3: type-class morphism mu . rewrite = rewriteMeaning . mu (closed refl on sample codebases).
+-- L4: refactoring step path composition with compPath and compPathAssoc plus sequential rewrites.
+-- L5: Path Code refactoring equivalences and ua / Glue Equiv definitions.
+
+def sz1 : Size := szS sz0
+def sz2 : Size := szS sz1
+def sz3 : Size := szS sz2
+def sz4 : Size := szS sz3
+def sz5 : Size := szS sz4
+
+def a0 : Code := codeAtom sz0
+def a1 : Code := codeAtom sz1
+def a2 : Code := codeAtom sz2
+def a3 : Code := codeAtom sz3
+def a4 : Code := codeAtom sz4
+def a5 : Code := codeAtom sz5
+
+def seqLeft : Code := codeNode (codeNode a0 a1) a2
+def seqRight : Code := codeNode a0 (codeNode a1 a2)
+def seqSwap : Code := codeNode a0 (codeNode a2 a1)
+def seqAlt : Code := codeNode a3 a4
+
+-- 4-atom association chain for L1, L4 and L5.
+def nest0 : Code := codeNode (codeNode (codeNode a0 a1) a2) a3
+def nest1 : Code := codeNode (codeNode a0 (codeNode a1 a2)) a3
+def nest2 : Code := codeNode a0 (codeNode (codeNode a1 a2) a3)
+def nest3 : Code := codeNode a0 (codeNode a1 (codeNode a2 a3))
+
+def step1 : Path Code nest0 nest1 := fun (i : I) => codeNode (codeAssoc a0 a1 a2 i) a3
+def step2 : Path Code nest1 nest2 := fun (i : I) => codeAssoc a0 (codeNode a1 a2) a3 i
+def step3 : Path Code nest2 nest3 := fun (i : I) => codeNode a0 (codeAssoc a1 a2 a3 i)
+
+-- L5: Path Code refactoring equivalences and ua / Glue Equiv definitions (Q-S6-2 (a)).
+def l5AssocEquiv : Path Code seqLeft seqRight := fun (i : I) => codeAssoc a0 a1 a2 i
+def l5NestedEquiv : Path Code nest0 nest3 :=
+  compPath nest0 nest2 nest3 (compPath nest0 nest1 nest2 step1 step2) step3
+
+def rotKind : Kind -> Kind :=
+  fun (k : Kind) => fold typeKind testKind termKind k
+def unrotKind : Kind -> Kind :=
+  fun (k : Kind) => fold testKind termKind typeKind k
+def rotUnrot : (k : Kind) -> Path Kind (rotKind (unrotKind k)) k :=
+  fun (k : Kind) => elim (fun (x : Kind) => Path Kind (rotKind (unrotKind x)) x) refl refl refl k
+def unrotRot : (k : Kind) -> Path Kind (unrotKind (rotKind k)) k :=
+  fun (k : Kind) => elim (fun (x : Kind) => Path Kind (unrotKind (rotKind x)) x) refl refl refl k
+
+def l5KindEquiv : Equiv Kind Kind :=
+  isoToEquiv Kind Kind rotKind unrotKind rotUnrot unrotRot
+def l5KindUa : Path (Type 0) Kind Kind :=
+  ua Kind Kind l5KindEquiv
+def hcompEmpty : (A : Type 0) -> (x : A) -> Path A (hcomp A i0 (fun (_ : I) => [ ]) x) x :=
+  fun (A : Type 0) (x : A) => fun (i : I) => hcomp A i (fun (_ : I) => [ i -> x ]) x
+def l5KindUaBeta : Path Kind (transport Kind Kind l5KindUa termKind) typeKind :=
+  trans Kind
+    (hcomp Kind i0 (fun (_ : I) => [ ]) (hcomp Kind i0 (fun (_ : I) => [ ]) typeKind))
+    (hcomp Kind i0 (fun (_ : I) => [ ]) typeKind)
+    typeKind
+    (hcompEmpty Kind (hcomp Kind i0 (fun (_ : I) => [ ]) typeKind))
+    (hcompEmpty Kind typeKind)
+
+def l5CodeIdEquiv : Equiv Code Code := idEquiv Code
+def l5CodeUa : Path (Type 0) Code Code := ua Code Code l5CodeIdEquiv
+
+-- L1: embed preserves paths across codeAssoc and composite refactoring paths.
+def l1EmbedAssocRefl : (x : Code) -> (y : Code) -> (z : Code) ->
+  Path Vec (embed (codeNode (codeNode x y) z)) (embed (codeNode x (codeNode y z))) :=
+  fun (x : Code) (y : Code) (z : Code) => refl
+def l1EmbedPreservesPath : (c1 : Code) -> (c2 : Code) -> Path Code c1 c2 ->
+  Path Vec (embed c1) (embed c2) :=
+  fun (c1 : Code) (c2 : Code) (p : Path Code c1 c2) => fun (i : I) => embed (p @ i)
+def l1EmbedLeftRight : Path Vec (embed seqLeft) (embed seqRight) := refl
+def l1EmbedNested : Path Vec (embed nest0) (embed nest3) := refl
+def l1EmbedViaPath : Path Vec (embed seqLeft) (embed seqRight) :=
+  l1EmbedPreservesPath seqLeft seqRight l5AssocEquiv
+def l1EmbedTransport : Path Vec (embed seqLeft) (embed seqRight) :=
+  subst Code (fun (c : Code) => Path Vec (embed seqLeft) (embed c)) seqLeft seqRight l5AssocEquiv refl
+
+-- Helper to extract the final Code entry of a FreeMon Code for L2 inspection on rewrite output.
+def fmLastCode : FreeMon Code -> Code :=
+  fun (xs : FreeMon Code) =>
+    fmFold Code (Code -> Code) codeEndoIsSet
+      (fun (d : Code) => d)
+      (fun (f : Code -> Code) (g : Code -> Code) (d : Code) => g (f d))
+      (fun (_ : Code -> Code) (_ : Code -> Code) (_ : Code -> Code) => refl)
+      (fun (_ : Code -> Code) => refl)
+      (fun (_ : Code -> Code) => refl)
+      (fun (c : Code) (_ : Code) => c)
+      xs codeLeaf
+
+-- Concrete codebases and rewrite steps for L2, L3 and L4.
+def sampleCb : Codebase := cbAdd seqAlt (cbAdd seqSwap (cbAdd seqRight cbEmpty))
+def sampleCbAssoc : Codebase := cbAdd seqAlt (cbAdd seqSwap (cbAdd seqLeft cbEmpty))
+def editPhi : Addr := addrAt sz1
+def editSnip : Code := a3
+def goodGrouped : Code := codeNode (codeNode a0 a3) a2
+def badCandOff : Code := codeNode a5 (codeNode a3 a2)
+
+def rwSpliceCb : Codebase :=
+  rewrite sz1 seqLeft editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) sampleCb
+def rwGoodCb : Codebase :=
+  rewrite sz1 seqLeft editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => some goodGrouped) sampleCb
+def rwBadCb : Codebase :=
+  rewrite sz1 seqLeft editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => some badCandOff) sampleCb
+
+def rwSpliceEntry : Code := fmLastCode (range rwSpliceCb)
+def rwGoodEntry : Code := fmLastCode (range rwGoodCb)
+def rwBadEntry : Code := fmLastCode (range rwBadCb)
+
+-- L2: boundary equations on rewrite-produced entries (splice, accepted candidate, fallback).
+def l2RewriteSpliceOn : Path CodeNorm (codeOn editPhi editSnip rwSpliceEntry) (codeNorm editSnip) := refl
+def l2RewriteSpliceOff : Path CodeNorm (codeOff editPhi editSnip rwSpliceEntry) (codeOff editPhi codeLeaf seqRight) := refl
+def l2RewriteGoodOn : Path CodeNorm (codeOn editPhi editSnip rwGoodEntry) (codeNorm editSnip) := refl
+def l2RewriteGoodOff : Path CodeNorm (codeOff editPhi editSnip rwGoodEntry) (codeOff editPhi codeLeaf seqRight) := refl
+def l2RewriteBadOn : Path CodeNorm (codeOn editPhi editSnip rwBadEntry) (codeNorm editSnip) := refl
+def l2RewriteBadOff : Path CodeNorm (codeOff editPhi editSnip rwBadEntry) (codeOff editPhi codeLeaf seqRight) := refl
+def l2RewriteBadMatchesSplice : Path Code rwBadEntry rwSpliceEntry := refl
+
+-- L3: type-class morphism mu . rewrite = rewriteMeaning . mu (closed refl).
+def l3MeaningCodeRound : Path Meaning (mu (meaningCode (mu seqLeft))) (mu seqLeft) := refl
+def l3RewriteSplice : Path (FreeMon Meaning)
+  (muRange rwSpliceCb)
+  (rewriteMeaning sz1 (mu seqLeft) editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) (muRange sampleCb)) := refl
+def l3RewriteGood : Path (FreeMon Meaning)
+  (muRange rwGoodCb)
+  (rewriteMeaning sz1 (mu seqLeft) editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => some goodGrouped) (muRange sampleCb)) := refl
+def l3RewriteBad : Path (FreeMon Meaning)
+  (muRange rwBadCb)
+  (rewriteMeaning sz1 (mu seqLeft) editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => some badCandOff) (muRange sampleCb)) := refl
+def l3RewriteAssocCb : Path (FreeMon Meaning)
+  (muRange (rewrite sz1 seqRight editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) sampleCbAssoc))
+  (rewriteMeaning sz1 (mu seqRight) editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) (muRange sampleCbAssoc)) := refl
+def l3RewriteZero : Path (FreeMon Meaning)
+  (muRange (rewrite sz0 seqLeft editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) sampleCb))
+  (rewriteMeaning sz0 (mu seqLeft) editPhi (fun (_ : Code) => editSnip) (fun (_ : Code) => none) (muRange sampleCb)) := refl
+
+-- L4: refactoring step composition by compPath, associativity by compPathAssoc, and sequential rewrites.
+def l4Comp12 : Path Code nest0 nest2 := compPath nest0 nest1 nest2 step1 step2
+def l4Comp23 : Path Code nest1 nest3 := compPath nest1 nest2 nest3 step2 step3
+def l4CompLeft : Path Code nest0 nest3 := compPath nest0 nest2 nest3 l4Comp12 step3
+def l4CompRight : Path Code nest0 nest3 := compPath nest0 nest1 nest3 step1 l4Comp23
+def l4CompAssoc : Path (Path Code nest0 nest3) l4CompLeft l4CompRight :=
+  compPathAssoc nest0 nest1 nest2 nest3 step1 step2 step3
+
+def seqAltNext : Code := codeNode a4 a5
+def rwSeq2Cb : Codebase :=
+  rewrite sz1 seqAlt addrRoot (fun (_ : Code) => seqAltNext) (fun (_ : Code) => none) rwSpliceCb
+def l4SeqRewriteRange : Path (FreeMon Code)
+  (range rwSeq2Cb)
+  (fmCons Code seqAltNext (fmCons Code seqSwap (fmCons Code rwSpliceEntry (fmUnit Code)))) := refl

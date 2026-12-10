@@ -3,31 +3,58 @@
 Date: 2026-12-10. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
 `1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`. Host
-executable: `build/langc` on S4 commit `93678b2` with slice S5 changes on
+executable: `build/langc` on S5 commit `9b76190` with slice S6 changes on
 disk.
 
-`make clean && make -j 2 check` passes (`graft-lang-work/s5/S5-gate.log`): it
+The S6 clean gate passed (`graft-lang-work/s6/S6-gate.log`). The review also
+ran `make check` after adding regressions for concurrent context updates and
+vectors on rechecked laws. The gate
 builds `build/langc`, `build/fronttool`, `build/pathtool`, `build/notraptool`,
 `build/storetool`, `build/modeltool`, `build/checkerhashtool`,
 `build/checker_hash.h` and `build/probe/sqlite-probe` with TinyCC (`-std=c99
 -Wall -Werror`), runs Clang syntax and warning checks (`-std=c99 -Wall
 -Wextra -Wswitch-enum -Werror`) across all eight targets, and runs
 `test/gate.sh`, `test/review.sh`, `build/fronttool` and `build/pathtool`.
-Counts: 32 examples (0 failed), 16 parse refusals, 145 check refusals, 8
-kit-only refusals, 1 time hint, 130 evals, 1 build check, 32 IR lowerings, 6
+Counts: 33 examples (0 failed), 16 parse refusals, 147 check refusals, 8
+kit-only refusals, 1 time hint, 130 evals, 1 build check, 33 IR lowerings, 6
 IR refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
 rows (including unguarded `div_u`/`rem_u` and `i64.div_s` `0x7F`), 12 spine
-evals, 35 validated and `notraptool`-clean Wasm modules, 2332 differential
+evals, 36 validated and `notraptool`-clean Wasm modules, 2332 differential
 cases with 0 mismatches and 0 traps, the SQLite `3.54.1` probe
-(`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), 20 store checks
-(15 S3 checks, S4 guest/kit `export` -> `add` round-trip and `checker_hash`
-match, S5 `src/model/` R1 static scan, S5 pinned template SHA-256 check, S5
-`build/modeltool` 81 checks with 0 failed, and S5 CLI `eval --db` / `add
---embed-url` checks), the dash scan (0 U+2013 or U+2014 outside
-`design/DESIGN.md`), review regressions, domain regressions
-(`build/fronttool`) and path regressions (`build/pathtool`), with 0 failures.
+(`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), 25 store checks
+(15 S3 checks plus host top-`k` tie-break order, S4 guest/kit `export` -> `add`
+round-trip and `checker_hash` match, S5 `src/model/` R1 static scan, S5 pinned
+template SHA-256 check, `build/modeltool` 109 checks with 0 failed, S5 CLI
+`eval --db` / `add --embed-url`, S6 `equiv` kind round-trip, S6 CLI `rewrite`
+commit + `law` checks + post-rewrite `export` -> `add` hash stability, S6
+`rewrite` refusals and `block-txlog` rollback, S6 L4 sequential vs composed
+`rewrite` `txlog` chain, and S6 `src/db/` R1 static scan), the dash scan (0
+U+2013 or U+2014 outside `design/DESIGN.md`), review regressions, domain
+regressions (`build/fronttool`) and path regressions (`build/pathtool`), with 0
+failures.
 
-The S5 slice (`Q-S5-1 (a)`, M1, M2, M3, M7) pins `models/coderankembed.prompt`
+The S6 slice (`Q-S6-1` to `Q-S6-4` all (a), defaults D1 to D3, M4, M5) adds
+`meaningCode`, `embedMeaning`, `muRange` and `rewriteMeaning` to
+`domain/domain.lang` (moving `CHECKER_HASH`, verified by gate rows 11 and 12),
+adds the guest L1 to L5 laws suite `examples/laws-s6.lang` and unproved L5
+refusal rows (`test/check/s6-unproved-equiv.lang` `PATH_END`,
+`test/check/s6-axiom-equiv.lang` `REFUSE_AXIOM`), adds `defs.kind = 'equiv'`
+classification by checked type shape (`Path Code a b`, `Equiv A B`, `ua`/`Glue`
+type paths) across `src/db/store.c`, `src/db/export.c` and `src/db/query.c`,
+adds `STORE_KIND_LAW` (`"law"`), `checks.kind = 'law'` rows under
+`CHECKER_HASH`, integer-only host `store_topk_vectors` (score desc, hash asc,
+name asc), `store_lookup_name`, `store_ns_dependents` and atomic `store_rewrite`
+with in-transaction target and codebase root re-verification in
+`src/db/store.{c,h}`,
+exposes `apply_splice` in `src/model/apply.{c,h}`, adds
+`model_embed_machine_missing` in `src/model/bind.{c,h}`, implements
+`model_rewrite_run` in `src/model/rewrite.{c,h}` (outside `CHECKER_FILES`),
+wires `langc [--kit] rewrite DB FILE --query NAME --k N` plus apply and embed
+flags in `src/main.c`, and gates all rewrite, rollback, law and static scan
+paths via `build/modeltool` (109 checks, 0 failed), `build/storetool` and gate
+store rows 21 to 25.
+
+The S5 slice (`9b76190`, `Q-S5-1 (a)`, M1, M2, M3, M7) pins `models/coderankembed.prompt`
 (59 bytes) and `models/fastapply.prompt` (596 bytes) with hashes in `PIN`,
 adds `src/model/` outside `CHECKER_FILES` (`model.{c,h}`, `http.{c,h}`,
 `embed.{c,h}`, `apply.{c,h}`, `bind.{c,h}`), extends `src/db/store.{c,h}` with

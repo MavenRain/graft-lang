@@ -1,0 +1,2 @@
+-- Unproved L5 equivalence between distinct Code terms refuses (PATH_END).
+def badEquiv : Path Code (codeAtom sz0) (codeAtom (szS sz0)) := refl

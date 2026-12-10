@@ -357,6 +357,26 @@ def meaningIsSet : isSet Meaning :=
     fun (i : I) => fun (j : I) => meaningSquash x y p q i j
 def meaningNorm : Meaning -> CodeNorm :=
   fun (m : Meaning) => fold (fun (n : CodeNorm) => n) codeNormIsSet m
+-- Section Meaning -> Code (D3, L3): fold CodeNorm into right-associated Code.
+def codeEndoIsSet : isSet (Code -> Code) :=
+  fun (f : Code -> Code) (g : Code -> Code)
+      (p : Path (Code -> Code) f g) (q : Path (Code -> Code) f g) =>
+    fun (i : I) => fun (j : I) => fun (c : Code) =>
+      (codeIsSet (f c) (g c) (fun (k : I) => (p @ k) c) (fun (k : I) => (q @ k) c) @ i) @ j
+def codeTokCode : CodeTok -> Code :=
+  fun (t : CodeTok) => fold codeLeaf (fun (id : Size) => codeAtom id) t
+def normCodeBox : CodeNorm -> Prod (Code -> Code) Code :=
+  fun (n : CodeNorm) =>
+    fold
+      (pair (fun (prev : Code) => prev) codeLeaf)
+      (fun (t : CodeTok) (ih : Prod (Code -> Code) Code) =>
+        pair
+          (fun (prev : Code) => codeNode prev (first ih (codeTokCode t)))
+          (first ih (codeTokCode t)))
+      (prodIsSet (Code -> Code) Code codeEndoIsSet codeIsSet)
+      n
+def meaningCode : Meaning -> Code :=
+  fun (m : Meaning) => second (normCodeBox (meaningNorm m))
 -- Core semantic denotation and stored-vector embedding (Q-S1-1 (a), M1, Q-S4-2 (a)).
 def mu : Code -> Meaning :=
   fun (c : Code) => makeMeaning (codeNorm c)
@@ -405,6 +425,17 @@ def compPathAssoc : (w : Code) -> (x : Code) -> (y : Code) -> (z : Code) ->
 def rewrite : (k : Size) -> Code -> Addr -> (Code -> Code) -> (Code -> Option Code) -> Codebase -> Codebase :=
   fun (k : Size) (q : Code) (phi : Addr) (proposal : Code -> Code) (candidate : Code -> Option Code) (cb : Codebase) =>
     makeCodebase (rewriteEntries k phi proposal candidate (retrieve k q cb) (range cb))
+-- Meaning-level embedding, codebase range and rewrite (L3, D3).
+def embedMeaning : Meaning -> Vec :=
+  fun (m : Meaning) => embedNorm (meaningNorm m)
+def muRange : Codebase -> FreeMon Meaning :=
+  fun (cb : Codebase) => fmMap Code Meaning mu (range cb)
+def rewriteMeaning : (k : Size) -> Meaning -> Addr -> (Code -> Code) -> (Code -> Option Code) -> FreeMon Meaning -> FreeMon Meaning :=
+  fun (k : Size) (q : Meaning) (phi : Addr) (proposal : Code -> Code) (candidate : Code -> Option Code) (ms : FreeMon Meaning) =>
+    fmMap Code Meaning mu
+      (rewriteEntries k phi proposal candidate
+        (top_k k (fun (c : Code) => sim (embedMeaning q) (embed c)) (fmMap Meaning Code meaningCode ms))
+        (fmMap Meaning Code meaningCode ms))
 -- Guest-usable AST address helper over Size.
 def sizeToNat : Size -> Nat :=
   fun (s : Size) =>

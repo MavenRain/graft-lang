@@ -28,11 +28,13 @@ static void hex_hash(const unsigned char h[TREE_HASH_BYTES], char out[65]) {
   out[64] = '\0';
 }
 
-int model_embed_machine(const NetOps *ops, const EmbedConfig *cfg,
-                        Machine *m, CheckMode mode, Arena *arena,
-                        StoreVector **items_out, uint32_t *count_out,
-                        unsigned char fault_hash_out[TREE_HASH_BYTES],
-                        const char **fault_name_out, ModelFault *fault_out) {
+int model_embed_machine_missing(const NetOps *ops, const EmbedConfig *cfg,
+                                Machine *m, CheckMode mode, Arena *arena,
+                                sqlite3 *db,
+                                const unsigned char model_hash[TREE_HASH_BYTES],
+                                StoreVector **items_out, uint32_t *count_out,
+                                unsigned char fault_hash_out[TREE_HASH_BYTES],
+                                const char **fault_name_out, ModelFault *fault_out) {
   unsigned char *hashes = NULL;
   unsigned char *known = NULL;
   unsigned char *used = NULL;
@@ -103,6 +105,16 @@ int model_embed_machine(const NetOps *ops, const EmbedConfig *cfg,
     }
     h = hashes + (size_t)i * TREE_HASH_BYTES;
 
+    if (db != NULL && model_hash != NULL) {
+      unsigned char existing[STORE_VEC_BYTES];
+      int found = 0;
+      if (store_vector_get(db, h, model_hash, existing, &found) == SQLITE_OK && found) {
+        free(sd.term.bytes);
+        free(sd.type.bytes);
+        continue;
+      }
+    }
+
     if (def_is_code_type(m, m->defs[i].type)) {
       const Value *v = def_value(m, i);
       unsigned char code_hash[TREE_HASH_BYTES];
@@ -150,6 +162,16 @@ int model_embed_machine(const NetOps *ops, const EmbedConfig *cfg,
   *count_out = count;
   if (fault_out != NULL) *fault_out = MODEL_OK;
   return 1;
+}
+
+int model_embed_machine(const NetOps *ops, const EmbedConfig *cfg,
+                        Machine *m, CheckMode mode, Arena *arena,
+                        StoreVector **items_out, uint32_t *count_out,
+                        unsigned char fault_hash_out[TREE_HASH_BYTES],
+                        const char **fault_name_out, ModelFault *fault_out) {
+  return model_embed_machine_missing(ops, cfg, m, mode, arena, NULL, NULL,
+                                     items_out, count_out,
+                                     fault_hash_out, fault_name_out, fault_out);
 }
 
 static int embed_store_insert(EmbedStoreIndex *idx,

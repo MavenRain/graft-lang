@@ -1,12 +1,41 @@
 # graft-lang status
 
-This build completes slice S5 of milestone M1 (host models CodeRankEmbed Q8_0
-and FastApply-1.5B Q8_0 over fault-injected plain-HTTP Ollama shims) on top of
-milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`) and slices S3
-(`eabca38`) and S4 (`93678b2`). Slice S6 (atomic `rewrite` transactions and
-laws L1 to L5 regression suite) is next.
+This build completes slice S6 and finishes milestone M1 (atomic `rewrite`
+transactions and laws L1 to L5 regression suite) on top of milestone M0 (seed
+`4dba639`, S1 `6613505`, S2 `fb52e86`) and M1 slices S3 (`eabca38`), S4
+(`93678b2`) and S5 (`9b76190`). Milestone M2 starts next with slice S7 (run
+targets `--wasm` no-trap, `--esm` no-`throw` and `--txn` JSON transaction with
+a differential gate).
 
 ## Implemented
+
+- Atomic `rewrite` transactions and laws L1 to L5 regression suite (`Q-S6-1` to
+  `Q-S6-4` all (a), defaults D1 to D3, M4, M5): `domain/domain.lang` adds
+  `codeEndoIsSet`, `codeTokCode`, `normCodeBox`, `meaningCode`, `embedMeaning`,
+  `muRange` and `rewriteMeaning`; `examples/laws-s6.lang` discharges L1 to L5
+  in guest mode (for-all and concrete L1 `embed` path preservation, L2
+  `codeOn`/`codeOff` on rewrite-produced entries, L3 closed `refl` morphism
+  `muRange . rewrite = rewriteMeaning . muRange`, L4 `compPath`/`compPathAssoc`
+  and sequential rewrites, L5 `Path Code`, `Equiv` and `ua`/`Glue` paths);
+  `test/check/s6-unproved-equiv.lang` (`PATH_END`) and
+  `test/check/s6-axiom-equiv.lang` (`REFUSE_AXIOM`) refuse unproved
+  equivalences; `src/db/store.{c,h}`, `src/db/export.c` and `src/db/query.c`
+  classify `defs.kind = 'equiv'` by checked type shape (`Path Code a b`,
+  `Equiv A B`, `ua`/`Glue` type path) with full `export` -> `add` round-trip,
+  add `STORE_KIND_LAW` (`"law"`), `checks.kind = 'law'` rows under
+  `CHECKER_HASH`, integer-only host `store_topk_vectors` in M3/D2 order,
+  `store_lookup_name`, `store_ns_dependents` and atomic `store_rewrite` with
+  in-transaction target and codebase root re-verification (TOCTOU guard);
+  `src/model/apply.{c,h}` exposes `apply_splice`; `src/model/bind.{c,h}` adds
+  `model_embed_machine_missing`; `src/model/rewrite.{c,h}` orchestrates the
+  full rewrite transaction from a consistent read snapshot and embeds all
+  changed dependents, including rechecked laws; `src/main.c` wires
+  `langc [--kit] rewrite DB FILE
+  --query NAME --k N` with optional apply and embed flags; zero
+  `abort`/`exit`/`_Exit`/`assert`/`float`/`double` in both `src/db/` and
+  `src/model/`; gated by `build/modeltool` (109 checks, 0 failed),
+  `build/storetool` (`seed-vec`, `rewrite-block`, top-`k` review check) and
+  gate store rows 21 to 25 (25 store checks total).
 
 - Host models and fault-injected Ollama HTTP shims (`R4`, `Q-S5-1 (a)`, M1,
   M2, M3, M7, `R1 / E-4`): pinned prompt templates
@@ -90,11 +119,12 @@ laws L1 to L5 regression suite) is next.
   with static bound (`Q-S1-5 (a)`), exercised in `examples/codebase.lang`,
   `examples/laws.lang`, `test/check/codebase-path-end.lang`,
   `test/check/hits-bound.lang` and `test/ir/spine.lang`.
-- S1 to S5 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
-  `Q-S3-2`, `Q-S4-1`, `Q-S4-2` and `Q-S5-1` recorded in `docs/PLAN.md` and
-  `SPEC.md`; Hugging Face model card licenses checked via WebFetch
-  (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and exact prompt
-  templates pinned in `models/`.
+- S1 to S6 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
+  `Q-S3-2`, `Q-S4-1`, `Q-S4-2`, `Q-S5-1` and `Q-S6-1` to `Q-S6-4` (with
+  defaults D1 to D3) recorded in `docs/PLAN.md` and `SPEC.md`; Hugging Face
+  model card licenses checked via WebFetch (`CodeRankEmbed` `mit`,
+  `FastApply-1.5B-v1.0` `apache-2.0`) and exact prompt templates pinned in
+  `models/`.
 - SQLite amalgamation `3.54.1` vendored in `vendor/sqlite/`, built with
   TinyCC and `-DSQLITE_DISABLE_INTRINSIC`, linked into `build/langc`,
   `build/storetool` and `build/modeltool`, and gated by `probe/sqlite-probe.c`
@@ -102,15 +132,18 @@ laws L1 to L5 regression suite) is next.
 - Host capability probe (`probe/CAPABILITY.md`) run under `probe/guard.py`
   (`4096 MB`, `120 s`).
 - Gate (`make check`): TinyCC build, Clang `-Wall -Wextra -Wswitch-enum
-  -Werror` check across 8 targets, 32 examples, 16 parse refusals, 145
-  check refusals, 8 kit-only refusals, 130 evals, 32 IR lowerings, 6 IR
+  -Werror` check across 8 targets, 33 examples, 16 parse refusals, 147
+  check refusals, 8 kit-only refusals, 130 evals, 33 IR lowerings, 6 IR
   refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
-  rows, 12 spine evals, 35 validated and `notraptool`-clean Wasm modules,
-  2332 differential cases with 0 mismatches and 0 traps, SQLite probe, 20
+  rows, 12 spine evals, 36 validated and `notraptool`-clean Wasm modules,
+  2332 differential cases with 0 mismatches and 0 traps, SQLite probe, 25
   store checks (15 S3 checks, S4 guest/kit `export` -> `add` round-trip and
   `checker_hash` match, S5 `src/model/` R1 static scan, S5 pinned template
-  hash check, S5 `build/modeltool` 81 fault-injection and binding checks, and
-  S5 CLI `eval --db` / `add --embed-url` checks), dash scan, review
+  hash check, `build/modeltool` 109 fault-injection and atomic rewrite checks,
+  S5 CLI `eval --db` / `add --embed-url`, S6 `equiv` round-trip, S6 CLI
+  `rewrite` commit + `law` checks + post-rewrite `export` -> `add`, S6
+  `rewrite` refusals + `block-txlog` rollback, S6 L4 sequential vs composed
+  `rewrite` `txlog` chain, and S6 `src/db/` R1 static scan), dash scan, review
   regressions, `build/fronttool` and `build/pathtool`.
 
 S4 review also covers zero-limit rewrites, preservation of unselected
@@ -118,13 +151,12 @@ entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
 syntax preserves large scores and nonuniform vectors during export and
 re-import, including normalized proof types.
 
-## Remaining work (M1 to M3)
+## Remaining work (M2 to M3)
 
-1. S6: atomic `rewrite` transactions and laws L1 to L5 regression suite.
-2. M2 (S7 to S9): targets `--wasm` (no-trap), `--esm` (no-`throw`),
+1. M2 (S7 to S9): targets `--wasm` (no-trap), `--esm` (no-`throw`),
    `--txn`, `--riscv` (SP1 v6.3.1 RV64IM ELF64) and `--evm` (anchor
    bytecode).
-3. M3 (S10 to S13): agent CLI (`fmt`, `check --json`, `mcp`), docs and
+2. M3 (S10 to S13): agent CLI (`fmt`, `check --json`, `mcp`), docs and
    token comparison, discovery and x402 manifests, and final audit.
 
 ## Known limits
@@ -156,22 +188,24 @@ The codebase store (`src/base/sha256.{c,h}`, `src/db/`, `vendor/sqlite/`,
 `test/storetool.c`, `test/db/`) provides domain-tagged SHA-256 hashing,
 canonical syntax-tree encoding and reference remapping, generated checker
 hashes (`src/db/checkerhashtool.c` -> `build/checker_hash.h`), typed total
-database faults (`DbFault`), atomic transactions (`store_add`,
-`store_add_vectors`, `store_rename`), vector put/get (`store_vector_put`,
-`store_vector_get`), multi-namespace export (`export_program`) and all 8 read
-queries (`query.c`). `src/db/schema.h` is shared verbatim with
-`probe/sqlite-probe.c` so the runtime database and the S1 SQLite probe stay
-aligned.
+database faults (`DbFault`), `defs.kind = 'equiv'` classification, atomic
+transactions (`store_add`, `store_add_vectors`, `store_rewrite`,
+`store_rename`), host top-`k` vector retrieval (`store_topk_vectors`), vector
+put/get (`store_vector_put`, `store_vector_get`), multi-namespace export
+(`export_program`) and all 8 read queries (`query.c`). `src/db/schema.h` is
+shared verbatim with `probe/sqlite-probe.c` so the runtime database and the S1
+SQLite probe stay aligned.
 
 The host model layer (`src/model/`, `models/`, `test/modeltool.c`) stays
 outside `CHECKER_FILES` and provides plain-HTTP/1.1 Ollama transport over
 in-process `NetOps` shims (`http.{c,h}`), pinned prompt template loading and
 `model_hash` (`model.{c,h}`), CodeRankEmbed Q8_0 integer-only JSON parsing and
 L2 quantization (`embed.{c,h}`), FastApply-1.5B Q8_0 L2 boundary verification
-and splice fallback (`apply.{c,h}`), and store-model binding (`bind.{c,h}`).
-Guest `embed` reads stored vectors only through optional read-only
-`Machine.embed_lookup` (NULL in `check`), so checking and `checker_hash` never
-depend on the database or network.
+and splice fallback (`apply.{c,h}`), store-model binding (`bind.{c,h}`), and
+atomic rewrite orchestration (`rewrite.{c,h}`). Guest `embed` reads stored
+vectors only through optional read-only `Machine.embed_lookup` (NULL in
+`check`), so checking and `checker_hash` never depend on the database or
+network.
 
 The WebAssembly writer and opcode verifier (`src/wasm.c`, `src/wasmop.h`,
 `src/target.h`, `test/notraptool.c`, `test/notrap/bad/`, `test/run-wasm.mjs`,

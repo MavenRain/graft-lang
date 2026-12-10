@@ -34,6 +34,8 @@ typedef struct {
   unsigned rechecked;
   unsigned vectors;
   int has_vectors;
+  unsigned laws;
+  int has_laws;
   int faulted;
   int printed;
   StoreFaultKind fault_kind;
@@ -92,7 +94,7 @@ static const char STORE_REFS_SQL[] =
 static const char STORE_NAMES_BY_HASH_SQL[] =
   "SELECT hash, name FROM names WHERE hash = ?1 AND namespace = ?2 ORDER BY name";
 static const char STORE_TYPE_SQL[] =
-  "SELECT type_hash FROM defs WHERE hash = ?1 AND kind = 'term'";
+  "SELECT type_hash FROM defs WHERE hash = ?1 AND kind IN ('term','equiv')";
 
 void store_type_hash(unsigned char out[TREE_HASH_BYTES], const TreeBuf *type) {
   Sha256Ctx ctx;
@@ -123,18 +125,85 @@ static int store_has_univ(const Core *t) {
   return 0;
 }
 
+/* 1 when BODY (or a transitively referenced program def) uses ua or Glue. */
+static int store_core_has_ua_glue(const Machine *m, const Core *c, unsigned depth) {
+  uint32_t i;
+  if (c == NULL || depth > 64u) return 0;
+  if (c->kind == CORE_OP && c->op == OP_GLUE) return 1;
+  if (c->kind == CORE_GLOBAL && c->index < m->def_count) {
+    if (m->defs[c->index].origin != ORIGIN_PROGRAM)
+      return strcmp(m->defs[c->index].name, "ua") == 0;
+    return store_core_has_ua_glue(m, m->defs[c->index].body, depth + 1u);
+  }
+  if (store_core_has_ua_glue(m, c->a, depth + 1u)
+      || store_core_has_ua_glue(m, c->b, depth + 1u))
+    return 1;
+  for (i = 0u; i < c->argc; i++) {
+    if (store_core_has_ua_glue(m, c->args[i], depth + 1u)) return 1;
+  }
+  return 0;
+}
+
+/* 1 when T has the unfolded Equiv A B shape:
+ * Sigma (f : A -> B) ((y : B) -> Sigma (c : Fiber) ((z : Fiber) -> Path Fiber c z))
+ * where Fiber = Sigma (x : A) (Path B (f x) y). */
+static int store_is_equiv_sigma(const Core *t) {
+  const Core *contr;
+  const Core *fib;
+  const Core *contr_pi;
+  if (t == NULL || t->kind != CORE_SIGMA || t->a == NULL || t->b == NULL) return 0;
+  if (t->a->kind != CORE_PI || t->b->kind != CORE_PI || t->b->b == NULL) return 0;
+  contr = t->b->b;
+  if (contr->kind != CORE_SIGMA || contr->a == NULL || contr->b == NULL) return 0;
+  fib = contr->a;
+  if (fib->kind != CORE_SIGMA || fib->b == NULL || fib->b->kind != CORE_PATHP
+      || fib->b->argc != 2u || fib->b->args[0] == NULL || fib->b->args[1] == NULL)
+    return 0;
+  if (fib->b->args[0]->kind != CORE_APP
+      || fib->b->args[0]->a == NULL || fib->b->args[0]->b == NULL
+      || fib->b->args[0]->a->kind != CORE_VAR || fib->b->args[0]->a->index != 2u
+      || fib->b->args[0]->b->kind != CORE_VAR || fib->b->args[0]->b->index != 0u)
+    return 0;
+  if (fib->b->args[1]->kind != CORE_VAR || fib->b->args[1]->index != 1u) return 0;
+  contr_pi = contr->b;
+  if (contr_pi->kind != CORE_PI || contr_pi->a == NULL || contr_pi->a->kind != CORE_SIGMA
+      || contr_pi->b == NULL || contr_pi->b->kind != CORE_PATHP
+      || contr_pi->b->argc != 2u || contr_pi->b->args[0] == NULL || contr_pi->b->args[1] == NULL)
+    return 0;
+  if (contr_pi->b->args[0]->kind != CORE_VAR || contr_pi->b->args[0]->index != 1u) return 0;
+  if (contr_pi->b->args[1]->kind != CORE_VAR || contr_pi->b->args[1]->index != 0u) return 0;
+  return 1;
+}
+
+/* Classifies defs.kind = 'equiv' by checked type shape (Q-S6-2 (a)):
+ * Path Code a b, Equiv A B, or a ua / Glue path between types. */
+static int store_is_equiv_def(const Machine *m, const Core *quoted_type, const Core *body) {
+  if (m == NULL || quoted_type == NULL) return 0;
+  if (quoted_type->kind == CORE_PATHP && quoted_type->b != NULL) {
+    if (quoted_type->b->kind == CORE_OP && quoted_type->b->op == OP_FAMILY
+        && quoted_type->b->inst < m->family_count
+        && strcmp(m->families[quoted_type->b->inst].name, "Code") == 0)
+      return 1;
+    if (quoted_type->b->kind == CORE_UNIV && store_core_has_ua_glue(m, body, 0u))
+      return 1;
+  }
+  return store_is_equiv_sigma(quoted_type);
+}
+
 int store_hash_def(StoreDef *out, Machine *m, const TreeRefs *refs,
                    unsigned char *hashes, unsigned char *known, uint32_t i) {
   const Core *quoted_type;
   tree_buf_init(&out->term);
   tree_buf_init(&out->type);
   out->is_type_def = 0;
+  out->is_equiv_def = 0;
   if (m->defs[i].body == NULL || m->defs[i].type == NULL) return 0;
   m->fuel = EVAL_FUEL_STEPS;
   m->depth = 0u;
   quoted_type = quote_value(m, 0u, m->defs[i].type);
   if (quoted_type == NULL) return 0;
   out->is_type_def = store_has_univ(quoted_type);
+  out->is_equiv_def = store_is_equiv_def(m, quoted_type, m->defs[i].body);
   tree_encode(&out->term, refs, m->defs[i].body);
   tree_encode(&out->type, refs, quoted_type);
   if (out->term.failed || out->type.failed) return 0;
@@ -220,6 +289,7 @@ static const char *store_kind_text(StoreFaultKind kind) {
     case STORE_KIND_TYPE: return "type constraint";
     case STORE_KIND_DB: return "db";
     case STORE_KIND_MODEL: return "model";
+    case STORE_KIND_LAW: return "law";
   }
   return "db";
 }
@@ -366,7 +436,7 @@ static int store_insert_def(StoreRun *run, const unsigned char *hash, const char
   rc = store_step(run->db, "INSERT OR IGNORE INTO defs (hash, kind, tree, type_hash) VALUES (?1, ?2, ?3, ?4)", a, 4, NULL);
   if (rc != SQLITE_DONE) return store_db_fault(run, rc, hash, name);
   if (sqlite3_changes(run->db) == 0) return 1;
-  if (strcmp(kind, "term") != 0) {
+  if (strcmp(kind, "type") == 0) {
     run->types++;
     return 1;
   }
@@ -385,6 +455,23 @@ static int store_check(StoreRun *run, const unsigned char *hash, const char *nam
   a[1] = store_blob(run->checker_hash, TREE_HASH_BYTES);
   rc = store_step(run->db, "INSERT OR IGNORE INTO checks (hash, checker_hash, kind, verdict, cost) VALUES (?1, ?2, 'typed', 'ok', 0)", a, 2, NULL);
   return rc == SQLITE_DONE ? 1 : store_db_fault(run, rc, hash, name);
+}
+
+static int store_law_check(StoreRun *run, const unsigned char *hash, uint32_t cost, const char *name) {
+  sqlite3_stmt *stmt = NULL;
+  int rc = sqlite3_prepare_v2(
+      run->db,
+      "INSERT OR REPLACE INTO checks (hash, checker_hash, kind, verdict, cost)"
+      " VALUES (?1, ?2, 'law', 'ok', ?3)",
+      -1, &stmt, NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(stmt, 1, hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(stmt, 2, run->checker_hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 3, (sqlite3_int64)cost);
+  if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) return store_db_fault(run, rc, hash, name);
+  run->laws++;
+  return 1;
 }
 
 static int store_ref(StoreRun *run, const unsigned char *from, const unsigned char *to, const char *name) {
@@ -444,7 +531,7 @@ static int store_one(StoreRun *run, Machine *m, const TreeRefs *refs,
       ? 1
       : store_fault(run, STORE_KIND_DEFINITION, NULL, name, "no canonical bytes");
   ok = ok && store_insert_def(run, d.type_hash, "type", &d.type, NULL, name);
-  ok = ok && store_insert_def(run, hash, "term", &d.term, d.type_hash, name);
+  ok = ok && store_insert_def(run, hash, d.is_equiv_def ? "equiv" : "term", &d.term, d.type_hash, name);
   ok = ok && store_check(run, hash, name);
   for (j = 0; ok && j < m->def_count; j++)
     ok = !used[j] || store_ref(run, hash, hashes + (size_t)j * TREE_HASH_BYTES, name);
@@ -479,6 +566,8 @@ static char *store_counts_json(StoreRun *run, const char *affected) {
                         run->defs, run->types, run->refs, run->names, run->moved, run->rehashed, run->rechecked);
     if (run->has_vectors)
       sqlite3_str_appendf(s, ",\"vectors\":%u", run->vectors);
+    if (run->has_laws)
+      sqlite3_str_appendf(s, ",\"laws\":%u", run->laws);
   }
   sqlite3_str_appendall(s, ",\"affected\":");
   sqlite3_str_appendall(s, affected);
@@ -662,7 +751,8 @@ static int store_scan_one(StoreRun *run, Machine *m, const TreeRefs *refs,
 }
 
 static int store_load_term(StoreRun *run, const unsigned char *hash, const char *name,
-                           unsigned char **bytes, size_t *len, unsigned char type_hash[TREE_HASH_BYTES]);
+                           unsigned char **bytes, size_t *len,
+                           unsigned char type_hash[TREE_HASH_BYTES], int *is_equiv_out);
 
 static int store_load_type(sqlite3 *db, const unsigned char *type_hash,
                            unsigned char **bytes, size_t *len, int *rc_out) {
@@ -724,7 +814,7 @@ static int store_load_term_raw(sqlite3 *db, const unsigned char *hash,
   int rc;
   *bytes = NULL;
   *len = 0u;
-  rc = sqlite3_prepare_v2(db, "SELECT tree FROM defs WHERE hash = ?1 AND kind = 'term'", -1, &st, NULL);
+  rc = sqlite3_prepare_v2(db, "SELECT tree FROM defs WHERE hash = ?1 AND kind IN ('term','equiv')", -1, &st, NULL);
   if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 1, hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
   if (rc == SQLITE_OK) rc = sqlite3_step(st);
   if (rc != SQLITE_ROW) {
@@ -816,7 +906,7 @@ static int store_dep_rehash_safe(StoreRun *run, const StoreDep *dep,
   int simple_term;
   StoreTypeScanCtx sc;
   *safe = 0;
-  if (!store_load_term(run, dep->old, dep->name, &term_bytes, &term_len, type_hash))
+  if (!store_load_term(run, dep->old, dep->name, &term_bytes, &term_len, type_hash, NULL))
     return 0;
   if (!store_load_type(run->db, type_hash, &type_bytes, &type_len, &sql_rc)) {
     free(term_bytes);
@@ -1009,15 +1099,18 @@ static const unsigned char *store_final(const StorePlan *plan, const unsigned ch
 }
 
 static int store_load_term(StoreRun *run, const unsigned char *hash, const char *name,
-                           unsigned char **bytes, size_t *len, unsigned char type_hash[TREE_HASH_BYTES]) {
+                           unsigned char **bytes, size_t *len,
+                           unsigned char type_hash[TREE_HASH_BYTES], int *is_equiv_out) {
   sqlite3_stmt *st = NULL;
   const void *th;
   const void *blob;
+  const unsigned char *ktext;
   int blob_len;
   int rc;
   *bytes = NULL;
   *len = 0u;
-  rc = sqlite3_prepare_v2(run->db, "SELECT tree, type_hash FROM defs WHERE hash = ?1 AND kind = 'term'", -1, &st, NULL);
+  if (is_equiv_out != NULL) *is_equiv_out = 0;
+  rc = sqlite3_prepare_v2(run->db, "SELECT tree, type_hash, kind FROM defs WHERE hash = ?1 AND kind IN ('term','equiv')", -1, &st, NULL);
   if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 1, hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
   if (rc == SQLITE_OK) rc = sqlite3_step(st);
   if (rc != SQLITE_ROW) {
@@ -1053,20 +1146,24 @@ static int store_load_term(StoreRun *run, const unsigned char *hash, const char 
   memcpy(*bytes, blob, (size_t)blob_len);
   memcpy(type_hash, th, TREE_HASH_BYTES);
   *len = (size_t)blob_len;
+  ktext = sqlite3_column_text(st, 2);
+  if (is_equiv_out != NULL)
+    *is_equiv_out = ktext != NULL && strcmp((const char *)ktext, "equiv") == 0;
   sqlite3_finalize(st);
   return 1;
 }
 
 static int store_rehash_write(StoreRun *run, const StorePlan *plan,
                               StoreDep *dep, const StoreDeps *targets,
-                              const TreeBuf *term, const unsigned char *type_hash) {
+                              const TreeBuf *term, const unsigned char *type_hash,
+                              int is_equiv) {
   unsigned char now[TREE_HASH_BYTES];
   StoreArg a[3];
   uint32_t k;
   int rc;
   int ok;
   store_def_hash(now, term, type_hash);
-  ok = store_insert_def(run, now, "term", term, type_hash, dep->name);
+  ok = store_insert_def(run, now, is_equiv ? "equiv" : "term", term, type_hash, dep->name);
   for (k = 0; ok && k < targets->count; k++)
     ok = store_ref(run, now, store_final(plan, targets->items[k].old), dep->name);
   if (ok) {
@@ -1096,6 +1193,7 @@ static int store_rehash_one(StoreRun *run, const StorePlan *plan,
   size_t pairs = 0u;
   size_t hits = 0u;
   uint32_t k;
+  int is_equiv = 0;
   int ok = olds != NULL && news != NULL ? 1 : store_db_fault(run, SQLITE_NOMEM, dep->old, dep->name);
   tree_buf_init(&term);
   for (k = 0; ok && k < targets->count; k++) {
@@ -1105,12 +1203,12 @@ static int store_rehash_one(StoreRun *run, const StorePlan *plan,
     memcpy(news + pairs * TREE_HASH_BYTES, to, TREE_HASH_BYTES);
     pairs++;
   }
-  ok = ok && store_load_term(run, dep->old, dep->name, &bytes, &len, type_hash);
+  ok = ok && store_load_term(run, dep->old, dep->name, &bytes, &len, type_hash, &is_equiv);
   ok = ok && (pairs == 0u || tree_map_refs(&term, bytes, len, olds, news, pairs, &hits)
               || store_db_fault(run, SQLITE_CORRUPT, dep->old, dep->name));
   memcpy(dep->now, dep->old, TREE_HASH_BYTES);
   dep->done = 1;
-  ok = ok && (hits == 0u || store_rehash_write(run, plan, dep, targets, &term, type_hash));
+  ok = ok && (hits == 0u || store_rehash_write(run, plan, dep, targets, &term, type_hash, is_equiv));
   tree_buf_free(&term);
   free(bytes);
   free(olds);
@@ -1309,10 +1407,213 @@ int store_vector_get(sqlite3 *db, const unsigned char def_hash[TREE_HASH_BYTES],
   return rc;
 }
 
-int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
-                      const unsigned char checker_hash[TREE_HASH_BYTES],
-                      const StoreVectors *vecs,
-                      StoreRecheck recheck, void *ctx, FILE *out) {
+int store_lookup_name(sqlite3 *db, const char *ns, const char *name,
+                      unsigned char hash_out[TREE_HASH_BYTES], int *found) {
+  StoreArg a[2];
+  int rc;
+  if (found != NULL) *found = 0;
+  if (db == NULL || ns == NULL || name == NULL || hash_out == NULL || found == NULL)
+    return SQLITE_MISUSE;
+  a[0] = store_text(ns);
+  a[1] = store_text(name);
+  rc = store_step(db, "SELECT hash FROM names WHERE namespace = ?1 AND name = ?2", a, 2, hash_out);
+  if (rc == SQLITE_ROW) {
+    *found = 1;
+    return SQLITE_OK;
+  }
+  if (rc == SQLITE_DONE) {
+    *found = 0;
+    return SQLITE_OK;
+  }
+  return rc == SQLITE_MISMATCH ? SQLITE_CORRUPT : rc;
+}
+
+static int64_t store_vec_blob_dot(const unsigned char a[STORE_VEC_BYTES],
+                                  const unsigned char b[STORE_VEC_BYTES]) {
+  int64_t sum = 0;
+  uint32_t i;
+  for (i = 0u; i < 768u; i++) {
+    uint16_t ua = (uint16_t)a[2u * i] | ((uint16_t)a[2u * i + 1u] << 8u);
+    uint16_t ub = (uint16_t)b[2u * i] | ((uint16_t)b[2u * i + 1u] << 8u);
+    int32_t sa = ua >= 32768u ? (int32_t)ua - 65536 : (int32_t)ua;
+    int32_t sb = ub >= 32768u ? (int32_t)ub - 65536 : (int32_t)ub;
+    sum += (int64_t)sa * (int64_t)sb;
+  }
+  return sum;
+}
+
+static int store_topk_before(const StoreTopKItem *x, const StoreTopKItem *y) {
+  int cmp;
+  if (x->score != y->score) return x->score > y->score;
+  cmp = memcmp(x->hash, y->hash, TREE_HASH_BYTES);
+  if (cmp != 0) return cmp < 0;
+  return strcmp(x->name, y->name) < 0;
+}
+
+void store_topk_free(StoreTopK *topk) {
+  uint32_t i;
+  if (topk == NULL) return;
+  for (i = 0u; i < topk->count; i++) free(topk->items[i].name);
+  free(topk->items);
+  topk->items = NULL;
+  topk->count = 0u;
+}
+
+int store_topk_vectors(sqlite3 *db, const char *ns,
+                       const unsigned char model_hash[TREE_HASH_BYTES],
+                       const unsigned char query_vec[STORE_VEC_BYTES],
+                       uint32_t k, StoreTopK *out) {
+  sqlite3_stmt *stmt = NULL;
+  StoreTopKItem *items = NULL;
+  uint32_t count = 0u;
+  uint32_t cap = 0u;
+  uint32_t i;
+  int rc;
+  if (out != NULL) {
+    out->items = NULL;
+    out->count = 0u;
+  }
+  if (db == NULL || ns == NULL || model_hash == NULL || query_vec == NULL || out == NULL)
+    return SQLITE_MISUSE;
+  rc = sqlite3_prepare_v2(
+      db,
+      "SELECT n.name, n.hash, v.vec FROM names n"
+      " JOIN vectors v ON v.def_hash = n.hash"
+      " WHERE n.namespace = ?1 AND v.model_hash = ?2"
+      " ORDER BY n.name",
+      -1, &stmt, NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, ns, -1, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(stmt, 2, model_hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  while (rc == SQLITE_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+    const unsigned char *nm = sqlite3_column_text(stmt, 0);
+    const void *hb = sqlite3_column_blob(stmt, 1);
+    const void *vb = sqlite3_column_blob(stmt, 2);
+    size_t nlen;
+    char *copy;
+    if (nm == NULL || hb == NULL || vb == NULL
+        || sqlite3_column_bytes(stmt, 1) != (int)TREE_HASH_BYTES
+        || sqlite3_column_bytes(stmt, 2) != (int)STORE_VEC_BYTES) {
+      rc = SQLITE_CORRUPT;
+      break;
+    }
+    if (count == cap) {
+      uint32_t ncap = cap == 0u ? 16u : cap * 2u;
+      StoreTopKItem *grown = realloc(items, (size_t)ncap * sizeof *grown);
+      if (grown == NULL) {
+        rc = SQLITE_NOMEM;
+        break;
+      }
+      items = grown;
+      cap = ncap;
+    }
+    nlen = (size_t)sqlite3_column_bytes(stmt, 0);
+    copy = malloc(nlen + 1u);
+    if (copy == NULL) {
+      rc = SQLITE_NOMEM;
+      break;
+    }
+    memcpy(copy, nm, nlen);
+    copy[nlen] = '\0';
+    items[count].name = copy;
+    memcpy(items[count].hash, hb, TREE_HASH_BYTES);
+    items[count].score = store_vec_blob_dot(query_vec, (const unsigned char *)vb);
+    count++;
+    rc = SQLITE_OK;
+  }
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) {
+    for (i = 0u; i < count; i++) free(items[i].name);
+    free(items);
+    return rc;
+  }
+  /* Deterministic M3/D2 insertion sort: score desc, hash asc, name asc. */
+  for (i = 1u; i < count; i++) {
+    StoreTopKItem cur = items[i];
+    uint32_t j = i;
+    while (j > 0u && store_topk_before(&cur, &items[j - 1u])) {
+      items[j] = items[j - 1u];
+      j--;
+    }
+    items[j] = cur;
+  }
+  if (count > k) {
+    for (i = k; i < count; i++) free(items[i].name);
+    count = k;
+  }
+  if (count == 0u) {
+    free(items);
+    items = NULL;
+  }
+  out->items = items;
+  out->count = count;
+  return SQLITE_OK;
+}
+
+int store_ns_dependents(sqlite3 *db, const char *ns,
+                        const unsigned char *target_hashes, uint32_t target_count,
+                        unsigned char **deps_out, uint32_t *count_out) {
+  StoreSet set;
+  uint32_t ti;
+  int rc = SQLITE_OK;
+  if (deps_out != NULL) *deps_out = NULL;
+  if (count_out != NULL) *count_out = 0u;
+  if (db == NULL || ns == NULL || deps_out == NULL || count_out == NULL)
+    return SQLITE_MISUSE;
+  memset(&set, 0, sizeof set);
+  for (ti = 0u; rc == SQLITE_OK && ti < target_count; ti++) {
+    sqlite3_stmt *stmt = NULL;
+    rc = sqlite3_prepare_v2(db, STORE_NS_DEPENDENTS_SQL, -1, &stmt, NULL);
+    if (rc == SQLITE_OK)
+      rc = sqlite3_bind_blob(stmt, 1, target_hashes + (size_t)ti * TREE_HASH_BYTES,
+                             (int)TREE_HASH_BYTES, SQLITE_STATIC);
+    if (rc == SQLITE_OK)
+      rc = sqlite3_bind_text(stmt, 2, ns, -1, SQLITE_STATIC);
+    while (rc == SQLITE_OK && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+      const void *hb = sqlite3_column_blob(stmt, 0);
+      if (hb == NULL || sqlite3_column_bytes(stmt, 0) != (int)TREE_HASH_BYTES) {
+        rc = SQLITE_CORRUPT;
+        break;
+      }
+      if (!store_set_add(&set, (const unsigned char *)hb)) {
+        rc = SQLITE_NOMEM;
+        break;
+      }
+      rc = SQLITE_OK;
+    }
+    sqlite3_finalize(stmt);
+    if (rc == SQLITE_DONE) rc = SQLITE_OK;
+  }
+  if (rc != SQLITE_OK) {
+    free(set.hashes);
+    return rc;
+  }
+  *deps_out = set.hashes;
+  *count_out = set.count;
+  return SQLITE_OK;
+}
+
+static int store_verify_targets(StoreRun *run, const StoreTargetSnap *targets,
+                                uint32_t target_count) {
+  uint32_t ti;
+  for (ti = 0u; ti < target_count; ti++) {
+    unsigned char cur[TREE_HASH_BYTES];
+    int found = 0;
+    int rc = store_lookup_name(run->db, run->ns, targets[ti].name, cur, &found);
+    if (rc != SQLITE_OK)
+      return store_db_fault(run, rc, targets[ti].hash, targets[ti].name);
+    if (!found || memcmp(cur, targets[ti].hash, TREE_HASH_BYTES) != 0)
+      return store_fault(run, STORE_KIND_DB, targets[ti].hash, targets[ti].name, "stale target");
+  }
+  return 1;
+}
+
+static int store_commit_internal(sqlite3 *db, const char *verb, const char *ns, Machine *m,
+                                 const unsigned char checker_hash[TREE_HASH_BYTES],
+                                 const StoreVectors *vecs,
+                                 const StoreTargetSnap *targets, uint32_t target_count,
+                                 uint32_t law_cost,
+                                 const unsigned char *root_hash,
+                                 StoreRecheck recheck, void *ctx, FILE *out) {
   unsigned char *hashes = NULL;
   unsigned char *known = NULL;
   unsigned char *used = NULL;
@@ -1324,11 +1625,20 @@ int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
   int ok;
   int rc;
   memset(&plan, 0, sizeof plan);
-  store_run_init(&run, db, "add", ns == NULL ? "" : ns, checker_hash);
+  store_run_init(&run, db, verb, ns == NULL ? "" : ns, checker_hash);
   ok = ns != NULL && ns[0] != '\0' ? 1 : store_fault(&run, STORE_KIND_DEFINITION, NULL, "", "bad namespace");
   ok = ok && (checker_hash != NULL ? 1 : store_fault(&run, STORE_KIND_DEFINITION, NULL, "", "no checker hash"));
   ok = ok && store_slots(&run, m, &refs, &hashes, &known, &used);
   ok = ok && store_exec(&run, "BEGIN IMMEDIATE");
+  if (ok && target_count > 0u)
+    ok = store_verify_targets(&run, targets, target_count);
+  if (ok && root_hash != NULL) {
+    unsigned char current[TREE_HASH_BYTES];
+    rc = store_root_hash(db, current);
+    ok = rc == SQLITE_OK ? 1 : store_db_fault(&run, rc, NULL, "");
+    if (ok && memcmp(current, root_hash, TREE_HASH_BYTES) != 0)
+      ok = store_fault(&run, STORE_KIND_DB, NULL, "", "stale codebase");
+  }
   for (i = 0; ok && i < m->def_count; i++)
     ok = m->defs[i].origin != ORIGIN_PROGRAM || store_scan_one(&run, m, &refs, hashes, known, &plan, i);
   ok = ok && store_classify(&run, &plan);
@@ -1355,6 +1665,27 @@ int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
         run.vectors++;
     }
   }
+  if (ok && law_cost > 0u) {
+    uint32_t ti;
+    run.has_laws = 1;
+    for (ti = 0u; ok && ti < target_count; ti++) {
+      uint32_t j;
+      for (j = 0u; j < stored->def_count; j++) {
+        if (stored->defs[j].origin == ORIGIN_PROGRAM
+            && strcmp(stored->defs[j].name, targets[ti].name) == 0) {
+          ok = store_law_check(&run, hashes + (size_t)j * TREE_HASH_BYTES,
+                               law_cost, targets[ti].name);
+          break;
+        }
+      }
+    }
+    for (ti = 0u; ok && ti < plan.d.count; ti++) {
+      if (plan.d.items[ti].done
+          && memcmp(plan.d.items[ti].old, plan.d.items[ti].now, TREE_HASH_BYTES) != 0) {
+        ok = store_law_check(&run, plan.d.items[ti].now, law_cost, plan.d.items[ti].name);
+      }
+    }
+  }
   rc = store_run_end(&run, ok, out);
   store_deps_free(&plan.c0);
   store_deps_free(&plan.d);
@@ -1363,6 +1694,27 @@ int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
   free(known);
   free(used);
   return rc;
+}
+
+int store_add_vectors(sqlite3 *db, const char *ns, Machine *m,
+                      const unsigned char checker_hash[TREE_HASH_BYTES],
+                      const StoreVectors *vecs,
+                      StoreRecheck recheck, void *ctx, FILE *out) {
+  return store_commit_internal(db, "add", ns, m, checker_hash, vecs,
+                               NULL, 0u, 0u, NULL, recheck, ctx, out);
+}
+
+int store_rewrite(sqlite3 *db, const char *ns, Machine *m,
+                  const unsigned char checker_hash[TREE_HASH_BYTES],
+                  const StoreRewriteOpts *opts,
+                  StoreRecheck recheck, void *ctx, FILE *out) {
+  const StoreVectors *vecs = opts != NULL ? opts->vecs : NULL;
+  const StoreTargetSnap *targets = opts != NULL ? opts->targets : NULL;
+  uint32_t target_count = opts != NULL ? opts->target_count : 0u;
+  uint32_t law_cost = opts != NULL ? opts->law_cost : 0u;
+  return store_commit_internal(db, "rewrite", ns, m, checker_hash, vecs,
+                               targets, target_count, law_cost,
+                               opts != NULL ? opts->root_hash : NULL, recheck, ctx, out);
 }
 
 int store_add(sqlite3 *db, const char *ns, Machine *m,

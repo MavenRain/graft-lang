@@ -479,6 +479,20 @@ static int build_splice(const ApplyInput *in, ApplyResult *out) {
   return 1;
 }
 
+int apply_splice(const ApplyInput *in, ApplyResult *out) {
+  if (out == NULL || in == NULL) return 0;
+  memset(out, 0, sizeof *out);
+  out->source = APPLY_SRC_SPLICE;
+  out->check = APPLY_CHECK_OK;
+  out->fault = MODEL_OK;
+  if (!build_splice(in, out)) {
+    out->fault = MODEL_FAULT_IO;
+    return 0;
+  }
+  out->check = apply_check_l2(in, out->code, out->code_len);
+  return 1;
+}
+
 int model_apply(const NetOps *ops, const ApplyConfig *cfg,
                 const ApplyInput *in, ApplyResult *out) {
   ModelBuf prompt;

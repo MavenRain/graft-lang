@@ -34,16 +34,18 @@ typedef struct {
   TreeBuf type;
   unsigned char type_hash[TREE_HASH_BYTES];
   int is_type_def;
+  int is_equiv_def;
 } StoreDef;
 
 /* The kind field of a JSON fault line: a refused definition, a type
- * constraint of a dependent, a database I/O fault (R1 / E-3), or a host
- * model transport/decode fault (S5, M7). */
+ * constraint of a dependent, a database I/O fault (R1 / E-3), a host
+ * model transport/decode fault (S5, M7), or a cubical law failure (S6). */
 typedef enum {
   STORE_KIND_DEFINITION,
   STORE_KIND_TYPE,
   STORE_KIND_DB,
-  STORE_KIND_MODEL
+  STORE_KIND_MODEL,
+  STORE_KIND_LAW
 } StoreFaultKind;
 
 /* One precomputed stored embedding row for vectors(def_hash, model_hash, vec). */
@@ -140,6 +142,71 @@ int store_vector_get(sqlite3 *db, const unsigned char def_hash[TREE_HASH_BYTES],
 /* Optional name validation hook of store_rename (runs before UPDATE with no
  * SQLite writes). Gives 1 (valid) or 0 (refused: "bad name"). */
 typedef int (*StoreNameCheck)(void *ctx, const char *new_name);
+
+/* One retrieved entry from host top-k over stored vectors (S6, M3, D2). */
+typedef struct {
+  char *name;
+  unsigned char hash[TREE_HASH_BYTES];
+  int64_t score;
+} StoreTopKItem;
+
+typedef struct {
+  StoreTopKItem *items;
+  uint32_t count;
+} StoreTopK;
+
+/* Target snapshot re-verified inside BEGIN IMMEDIATE (S6, F3, Q-S6-4 (a)). */
+typedef struct {
+  const char *name;
+  unsigned char hash[TREE_HASH_BYTES];
+} StoreTargetSnap;
+
+/* Parameters for an atomic rewrite transaction (S6, M4, Q-S6-1 (a), Q-S6-4 (a)). */
+typedef struct {
+  const StoreTargetSnap *targets;
+  uint32_t target_count;
+  const StoreVectors *vecs;
+  uint32_t law_cost; /* >= 1: writes checks.kind = 'law' rows under CHECKER_HASH */
+  const unsigned char *root_hash; /* optional pre-retrieval codebase snapshot */
+} StoreRewriteOpts;
+
+/* Looks up (NS, NAME) in names. Sets *FOUND = 1 and writes HASH_OUT when
+ * present, or *FOUND = 0 when absent. Returns SQLITE_OK, SQLITE_CORRUPT or
+ * the SQLite error code. */
+int store_lookup_name(sqlite3 *db, const char *ns, const char *name,
+                      unsigned char hash_out[TREE_HASH_BYTES], int *found);
+
+/* Computes host top-k over stored vectors in namespace NS for MODEL_HASH
+ * against QUERY_VEC in M3/D2 order (score desc, def hash asc, name asc),
+ * truncated to K. Caller frees OUT with store_topk_free. Returns SQLITE_OK,
+ * SQLITE_CORRUPT, SQLITE_NOMEM or the SQLite error code. */
+int store_topk_vectors(sqlite3 *db, const char *ns,
+                       const unsigned char model_hash[TREE_HASH_BYTES],
+                       const unsigned char query_vec[STORE_VEC_BYTES],
+                       uint32_t k, StoreTopK *out);
+
+void store_topk_free(StoreTopK *topk);
+
+/* Collects distinct transitive named dependent hashes in NS of the COUNT
+ * hashes in TARGET_HASHES (32 bytes each). Writes malloc'd 32-byte array to
+ * *DEPS_OUT and count to *COUNT_OUT (caller frees *DEPS_OUT). Returns
+ * SQLITE_OK or the SQLite error code. */
+int store_ns_dependents(sqlite3 *db, const char *ns,
+                        const unsigned char *target_hashes, uint32_t target_count,
+                        unsigned char **deps_out, uint32_t *count_out);
+
+/* Atomic rewrite transaction in one BEGIN IMMEDIATE .. COMMIT (S6, M4).
+ * Re-reads each target snapshot in OPTS inside the transaction (faulting with
+ * kind "db", constraint "stale target" on any change). When root_hash is
+ * supplied, also refuses any changed name map with "stale codebase" before
+ * writing the checked context. Updates defs/refs/names,
+ * rehashes or rechecks dependents, writes optional vectors and checks.kind =
+ * 'law' rows, and records one txlog row with verb "rewrite". Returns 0 on
+ * commit (one JSON counts line on OUT) or 1 on rollback (one JSON fault line). */
+int store_rewrite(sqlite3 *db, const char *ns, Machine *m,
+                  const unsigned char checker_hash[TREE_HASH_BYTES],
+                  const StoreRewriteOpts *opts,
+                  StoreRecheck recheck, void *ctx, FILE *out);
 
 /* Renames (NS, OLD) to (NS, NEW_NAME) in DB in one BEGIN IMMEDIATE .. COMMIT.
  * Updates 1 names row and inserts 1 txlog row; defs, refs and checks do not

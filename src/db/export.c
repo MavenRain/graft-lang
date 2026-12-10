@@ -1277,9 +1277,11 @@ static const ExNode *ex_tree_row(sqlite3 *db, Arena *arena, const unsigned char 
   const ExNode *tree = NULL;
   const void *blob;
   int blob_len;
-  int rc = sqlite3_prepare_v2(db, "SELECT tree, type_hash FROM defs WHERE hash = ?1 AND kind = ?2", -1, &st, NULL);
+  const char *sql = strcmp(kind, "type") == 0
+      ? "SELECT tree, type_hash FROM defs WHERE hash = ?1 AND kind = 'type'"
+      : "SELECT tree, type_hash FROM defs WHERE hash = ?1 AND kind IN ('term','equiv')";
+  int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
   if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 1, hash, (int)EX_HASH_BYTES, SQLITE_STATIC);
-  if (rc == SQLITE_OK) rc = sqlite3_bind_text(st, 2, kind, -1, SQLITE_STATIC);
   if (rc == SQLITE_OK) rc = sqlite3_step(st);
   if (rc != SQLITE_ROW) {
     sqlite3_finalize(st);

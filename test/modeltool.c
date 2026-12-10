@@ -23,6 +23,7 @@
 #include "model/embed.h"
 #include "model/http.h"
 #include "model/model.h"
+#include "model/rewrite.h"
 
 #define TEST_ARENA_BYTES ((size_t)64 << 20)
 
@@ -1103,6 +1104,504 @@ static void test_vectors_store_and_embed_lookup(const char *root, const char *db
   model_template_free(&te);
 }
 
+typedef struct {
+  const char *ns;
+  const char *name;
+  unsigned char alt_hash[TREE_HASH_BYTES];
+} StaleHookCtx;
+
+static int mutate_target_hook(void *ctx, sqlite3 *db) {
+  StaleHookCtx *c = ctx;
+  sqlite3_stmt *st = NULL;
+  int rc = sqlite3_prepare_v2(
+      db, "UPDATE names SET hash = ?1 WHERE namespace = ?2 AND name = ?3",
+      -1, &st, NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 1, c->alt_hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_text(st, 2, c->ns, -1, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_text(st, 3, c->name, -1, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_step(st);
+  sqlite3_finalize(st);
+  return rc == SQLITE_DONE ? 0 : 1;
+}
+
+static int run_rewrite_capture(const NetOps *ops, const RewriteRequest *req,
+                               const char *out_path,
+                               char *buf, size_t buf_cap) {
+  Arena local_arena;
+  FILE *f = fopen(out_path, "wb+");
+  int rc;
+  size_t n;
+  if (buf_cap > 0u) buf[0] = '\0';
+  if (f == NULL) return -1;
+  arena_init(&local_arena, TEST_ARENA_BYTES);
+  rc = model_rewrite_run(ops, req, &local_arena, f);
+  arena_release(&local_arena);
+  fflush(f);
+  rewind(f);
+  n = fread(buf, 1u, buf_cap - 1u, f);
+  buf[n] = '\0';
+  fclose(f);
+  return rc;
+}
+
+static int query_def_kind(sqlite3 *db, const unsigned char hash[TREE_HASH_BYTES],
+                          char out[32]) {
+  sqlite3_stmt *st = NULL;
+  int rc;
+  out[0] = '\0';
+  rc = sqlite3_prepare_v2(db, "SELECT kind FROM defs WHERE hash = ?1", -1, &st, NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 1, hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_step(st);
+  if (rc == SQLITE_ROW && sqlite3_column_text(st, 0) != NULL) {
+    snprintf(out, 32u, "%s", (const char *)sqlite3_column_text(st, 0));
+    sqlite3_finalize(st);
+    return 1;
+  }
+  sqlite3_finalize(st);
+  return 0;
+}
+
+static int query_law_ok(sqlite3 *db, const unsigned char hash[TREE_HASH_BYTES]) {
+  sqlite3_stmt *st = NULL;
+  int rc = sqlite3_prepare_v2(
+      db,
+      "SELECT 1 FROM checks WHERE hash = ?1 AND checker_hash = ?2"
+      " AND kind = 'law' AND verdict = 'ok' AND cost >= 1",
+      -1, &st, NULL);
+  int ok = 0;
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 1, hash, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK) rc = sqlite3_bind_blob(st, 2, CHECKER_HASH, (int)TREE_HASH_BYTES, SQLITE_STATIC);
+  if (rc == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW) ok = 1;
+  sqlite3_finalize(st);
+  return ok;
+}
+
+static void test_rewrite_with_mocks(const char *root, const char *db_path) {
+  static const char BASE_PROG[] =
+      "def sz1 : Size := szS sz0\n"
+      "def sz2 : Size := szS sz1\n"
+      "def a0 : Code := codeAtom sz0\n"
+      "def a1 : Code := codeAtom sz1\n"
+      "def a2 : Code := codeAtom sz2\n"
+      "def target : Code := codeNode (codeNode a0 a1) a2\n"
+      "def wrap : Code := codeNode target a0\n"
+      "def lawL1 : Path Vec (embed target) (embed (codeNode a0 (codeNode a1 a2))) := fun (i : I) => embed target\n"
+      "def eqRef : Path Code (codeNode (codeNode a0 a1) a2) (codeNode a0 (codeNode a1 a2)) := fun (i : I) => codeAssoc a0 a1 a2 i\n"
+      "def rotK : Kind -> Kind := fun (k : Kind) => fold typeKind testKind termKind k\n"
+      "def unrotK : Kind -> Kind := fun (k : Kind) => fold testKind termKind typeKind k\n"
+      "def rotUnrot : (k : Kind) -> Path Kind (rotK (unrotK k)) k := fun (k : Kind) => elim (fun (x : Kind) => Path Kind (rotK (unrotK x)) x) refl refl refl k\n"
+      "def unrotRot : (k : Kind) -> Path Kind (unrotK (rotK k)) k := fun (k : Kind) => elim (fun (x : Kind) => Path Kind (unrotK (rotK x)) x) refl refl refl k\n"
+      "def eqKind : Equiv Kind Kind := isoToEquiv Kind Kind rotK unrotK rotUnrot unrotRot\n"
+      "def uaKind : Path (Type 0) Kind Kind := ua Kind Kind eqKind\n";
+  static const char PROP_GOOD[] = "def target : Code := codeNode a0 (codeNode a1 a2)\n";
+  static const char PROP_BACK[] = "def target : Code := codeNode (codeNode a0 a1) a2\n";
+  static const char PROP_LAW_BAD[] = "def target : Code := codeAtom sz2\n";
+  static const char PROP_TYPE_BAD[] = "def target : Size := sz0\n";
+  static const char PROP_UNRETRIEVED[] = "def a0 : Code := codeLeaf\n";
+
+  char s6_db[512];
+  char out_path[512];
+  char p_embed[512];
+  char p_apply[512];
+  char outbuf[4096];
+  ModelTemplate te;
+  unsigned char model_hash[TREE_HASH_BYTES];
+  Arena arena;
+  Diag diag;
+  DeclList decls;
+  Machine m;
+  sqlite3 *db = NULL;
+  DbFault dbf = DB_FAULT_OK;
+  MockNet mn;
+  NetOps ops;
+  EmbedConfig ecfg;
+  StoreVector *items = NULL;
+  uint32_t count = 0u;
+  StoreVectors vecs;
+  unsigned char fhash[TREE_HASH_BYTES];
+  const char *fname = "";
+  ModelFault mf = MODEL_OK;
+  char *http_emb;
+  char *http_good;
+  char *http_bad_on;
+  char *http_bad_off;
+  const unsigned char *rlist[2];
+  size_t rlens[2];
+  unsigned char h_target0[TREE_HASH_BYTES];
+  unsigned char h_target1[TREE_HASH_BYTES];
+  unsigned char h_target2[TREE_HASH_BYTES];
+  unsigned char h_wrap1[TREE_HASH_BYTES];
+  unsigned char h_law1[TREE_HASH_BYTES];
+  unsigned char h_a0[TREE_HASH_BYTES];
+  unsigned char h_eq1[TREE_HASH_BYTES];
+  unsigned char h_eq2[TREE_HASH_BYTES];
+  unsigned char h_eq3[TREE_HASH_BYTES];
+  unsigned char vec_buf[STORE_VEC_BYTES];
+  char kbuf[32];
+  int found = 0;
+  FILE *sink;
+
+  /* Direct public apply_splice check (F6). */
+  {
+    ApplyInput in;
+    ApplyResult res;
+    const char *orig = "def x : Code := codeLeaf\n";
+    const char *snip = "codeAtom sz0";
+    memset(&in, 0, sizeof in);
+    in.orig = orig;
+    in.orig_len = strlen(orig);
+    in.phi_off = 16u;
+    in.phi_len = 8u;
+    in.snippet = snip;
+    in.snippet_len = strlen(snip);
+    check_cond(apply_splice(&in, &res) == 1
+               && res.source == APPLY_SRC_SPLICE
+               && res.check == APPLY_CHECK_OK
+               && res.fault == MODEL_OK
+               && res.code != NULL
+               && strcmp(res.code, "def x : Code := codeAtom sz0\n") == 0,
+               "apply_splice builds L2-checked deterministic splice");
+    apply_result_free(&res);
+  }
+
+  snprintf(s6_db, sizeof s6_db, "%s.s6", db_path);
+  snprintf(out_path, sizeof out_path, "%s.s6.out", db_path);
+  snprintf(p_embed, sizeof p_embed, "%s/models/coderankembed.prompt", root);
+  snprintf(p_apply, sizeof p_apply, "%s/models/fastapply.prompt", root);
+  remove(s6_db);
+  remove(out_path);
+
+  check_cond(model_template_load(p_embed, &te) == MODEL_OK, "s6 embed template");
+  model_hash_compute(model_hash, MODEL_DEFAULT_EMBED_ID, te.bytes, te.len);
+
+  arena_init(&arena, TEST_ARENA_BYTES);
+  diag_init(&diag);
+  check_cond(front_load(&arena, "rw.lang", BASE_PROG, strlen(BASE_PROG), &decls, &diag)
+             && check_program(&arena, &decls, &m, &diag, CHECK_GUEST),
+             "s6 base rewrite program checks");
+
+  http_emb = build_embed_http("0.0", "1.0", 768u, 0);
+  rlist[0] = (const unsigned char *)http_emb;
+  rlens[0] = strlen(http_emb);
+  mock_init(&mn);
+  mn.resp_list = rlist;
+  mn.resp_lens = rlens;
+  mn.resp_count = 1u;
+  ops = mock_ops(&mn);
+  memset(&ecfg, 0, sizeof ecfg);
+  ecfg.host = "127.0.0.1";
+  ecfg.port = 11434u;
+  ecfg.model_id = MODEL_DEFAULT_EMBED_ID;
+  ecfg.tpl = &te;
+  ecfg.timeout_ms = 5000u;
+  check_cond(model_embed_machine(&ops, &ecfg, &m, CHECK_GUEST, &arena,
+                                 &items, &count, fhash, &fname, &mf)
+             && mf == MODEL_OK && count == 15u,
+             "s6 embed base program");
+
+  check_cond(db_open_fault(&db, s6_db, DB_OPEN_WRITE, &dbf) == DB_OK, "s6 open db");
+  memset(&vecs, 0, sizeof vecs);
+  memcpy(vecs.model_hash, model_hash, TREE_HASH_BYTES);
+  vecs.items = items;
+  vecs.count = count;
+  sink = fopen("/dev/null", "wb");
+  check_cond(sink != NULL
+             && store_add_vectors(db, "rw", &m, CHECKER_HASH, &vecs, NULL, NULL, sink) == 0,
+             "s6 seed add_vectors");
+  if (sink != NULL) fclose(sink);
+  free(items);
+  items = NULL;
+
+  /* Verify L5 defs.kind = 'equiv' on all three shapes (Path Code, Equiv, ua). */
+  check_cond(store_lookup_name(db, "rw", "eqRef", h_eq1, &found) == SQLITE_OK && found
+             && query_def_kind(db, h_eq1, kbuf) && strcmp(kbuf, "equiv") == 0,
+             "s6 Path Code stored as kind=equiv");
+  check_cond(store_lookup_name(db, "rw", "eqKind", h_eq2, &found) == SQLITE_OK && found
+             && query_def_kind(db, h_eq2, kbuf) && strcmp(kbuf, "equiv") == 0,
+             "s6 Equiv A B stored as kind=equiv");
+  check_cond(store_lookup_name(db, "rw", "uaKind", h_eq3, &found) == SQLITE_OK && found
+             && query_def_kind(db, h_eq3, kbuf) && strcmp(kbuf, "equiv") == 0,
+             "s6 ua Glue path stored as kind=equiv");
+  check_cond(store_lookup_name(db, "rw", "target", h_target0, &found) == SQLITE_OK && found
+             && query_def_kind(db, h_target0, kbuf) && strcmp(kbuf, "term") == 0,
+             "s6 ordinary Code def stored as kind=term");
+  check_cond(store_lookup_name(db, "rw", "a0", h_a0, &found) == SQLITE_OK && found,
+             "s6 lookup a0");
+
+  /* Give target a unique axis-0 vector so --query target --k 1 selects only target. */
+  {
+    int16_t comps[EMBED_DIMS];
+    memset(comps, 0, sizeof comps);
+    comps[0] = 20000;
+    embed_vec_pack(comps, vec_buf);
+    check_cond(store_vector_put(db, h_target0, model_hash, vec_buf) == SQLITE_OK,
+               "s6 pin target query vector");
+  }
+
+  /* 1. FastApply accepted candidate + --embed-url atomic commit. */
+  http_good = wrap_generate_http(
+      "\"<updated-code>def target : Code := codeNode a0 (codeNode a1 a2)\\n</updated-code>\"");
+  rlist[0] = (const unsigned char *)http_good;
+  rlens[0] = strlen(http_good);
+  rlist[1] = (const unsigned char *)http_emb;
+  rlens[1] = strlen(http_emb);
+  mock_init(&mn);
+  mn.resp_list = rlist;
+  mn.resp_lens = rlens;
+  mn.resp_count = 2u;
+  ops = mock_ops(&mn);
+  {
+    RewriteRequest req;
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_GOOD;
+    req.proposal_len = strlen(PROP_GOOD);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.apply_url = "http://127.0.0.1:11434";
+    req.apply_template = p_apply;
+    req.embed_url = "http://127.0.0.1:11434";
+    req.embed_template = p_embed;
+    rrc = run_rewrite_capture(&ops, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 0
+               && strstr(outbuf, "\"verb\":\"rewrite\"") != NULL
+               && strstr(outbuf, "\"laws\":") != NULL
+               && strstr(outbuf, "\"vectors\":3") != NULL
+               && mn.open_fds == 0,
+               "s6 rewrite FastApply accepted + embed-url commits");
+  }
+  check_cond(store_lookup_name(db, "rw", "target", h_target1, &found) == SQLITE_OK && found
+             && memcmp(h_target1, h_target0, TREE_HASH_BYTES) != 0
+             && query_law_ok(db, h_target1),
+             "s6 rewrite updates target hash and writes law check row");
+  check_cond(store_lookup_name(db, "rw", "wrap", h_wrap1, &found) == SQLITE_OK && found
+             && query_law_ok(db, h_wrap1)
+             && store_vector_get(db, h_wrap1, model_hash, vec_buf, &found) == SQLITE_OK && found,
+             "s6 rewrite rehashes wrap with law check and stored vector");
+  check_cond(store_lookup_name(db, "rw", "lawL1", h_law1, &found) == SQLITE_OK && found
+             && query_law_ok(db, h_law1),
+             "s6 rewrite rechecks lawL1 and writes law check row");
+  check_cond(store_vector_get(db, h_law1, model_hash, vec_buf, &found) == SQLITE_OK && found,
+             "s6 rewrite embeds rechecked law at its new hash");
+  check_cond(store_vector_get(db, h_target1, model_hash, vec_buf, &found) == SQLITE_OK && found,
+             "s6 rewrite stores vector for new target hash");
+
+  /* Re-pin target1 axis-0 vector so subsequent queries select target cleanly. */
+  {
+    int16_t comps[EMBED_DIMS];
+    memset(comps, 0, sizeof comps);
+    comps[0] = 20000;
+    embed_vec_pack(comps, vec_buf);
+    check_cond(store_vector_put(db, h_target1, model_hash, vec_buf) == SQLITE_OK,
+               "s6 pin target1 query vector");
+  }
+
+  /* 2. FastApply L2-violating candidate (on-phi bad) falls back to splice and commits. */
+  http_bad_on = wrap_generate_http(
+      "\"<updated-code>def target : Code := codeAtom sz2\\n</updated-code>\"");
+  http_bad_off = wrap_generate_http(
+      "\"<updated-code>def HACKED : Code := codeNode (codeNode a0 a1) a2\\n</updated-code>\"");
+  mock_init(&mn);
+  mock_set_resp(&mn, http_bad_on);
+  ops = mock_ops(&mn);
+  {
+    RewriteRequest req;
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_BACK;
+    req.proposal_len = strlen(PROP_BACK);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.apply_url = "http://127.0.0.1:11434";
+    req.apply_template = p_apply;
+    req.embed_template = p_embed;
+    rrc = run_rewrite_capture(&ops, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 0 && strstr(outbuf, "\"verb\":\"rewrite\"") != NULL && mn.open_fds == 0,
+               "s6 rewrite L2-bad candidate falls back to splice and commits");
+  }
+  check_cond(store_lookup_name(db, "rw", "target", h_target2, &found) == SQLITE_OK && found
+             && memcmp(h_target2, h_target0, TREE_HASH_BYTES) == 0,
+             "s6 splice fallback restores original seqLeft hash");
+
+  /* Also verify off-phi violation triggers splice fallback. */
+  mock_init(&mn);
+  mock_set_resp(&mn, http_bad_off);
+  ops = mock_ops(&mn);
+  {
+    RewriteRequest req;
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_GOOD;
+    req.proposal_len = strlen(PROP_GOOD);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.apply_url = "http://127.0.0.1:11434";
+    req.apply_template = p_apply;
+    req.embed_template = p_embed;
+    rrc = run_rewrite_capture(&ops, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 0 && strstr(outbuf, "\"verb\":\"rewrite\"") != NULL && mn.open_fds == 0,
+               "s6 rewrite off-phi bad candidate falls back to splice and commits");
+  }
+
+  /* 3. Law violation rollback: breaks lawL1 (re-check PATH_END -> kind law). */
+  {
+    RewriteRequest req;
+    unsigned char h_after[TREE_HASH_BYTES];
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_LAW_BAD;
+    req.proposal_len = strlen(PROP_LAW_BAD);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    rrc = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 1
+               && strstr(outbuf, "\"fault\":\"rewrite\"") != NULL
+               && strstr(outbuf, "\"name\":\"lawL1\"") != NULL
+               && strstr(outbuf, "\"kind\":\"law\"") != NULL
+               && store_lookup_name(db, "rw", "target", h_after, &found) == SQLITE_OK && found
+               && memcmp(h_after, h_target1, TREE_HASH_BYTES) == 0,
+               "s6 law violation rolls back with kind=law naming lawL1");
+  }
+
+  /* 4. Type-breaking rewrite without dependent update rolls back with type constraint. */
+  {
+    RewriteRequest req;
+    unsigned char h_after[TREE_HASH_BYTES];
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_TYPE_BAD;
+    req.proposal_len = strlen(PROP_TYPE_BAD);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    rrc = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 1
+               && strstr(outbuf, "\"kind\":\"type constraint\"") != NULL
+               && strstr(outbuf, "type change with dependents:") != NULL
+               && store_lookup_name(db, "rw", "target", h_after, &found) == SQLITE_OK && found
+               && memcmp(h_after, h_target1, TREE_HASH_BYTES) == 0,
+               "s6 type-breaking rewrite refuses and rolls back");
+  }
+
+  /* 5. Proposal name not in top-k set refuses with not retrieved. */
+  {
+    RewriteRequest req;
+    int rrc;
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_UNRETRIEVED;
+    req.proposal_len = strlen(PROP_UNRETRIEVED);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    rrc = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 1
+               && strstr(outbuf, "\"name\":\"a0\"") != NULL
+               && strstr(outbuf, "\"constraint\":\"not retrieved\"") != NULL
+               && strstr(outbuf, "\"kind\":\"definition\"") != NULL,
+               "s6 unretrieved proposal name refused");
+  }
+
+  /* A concurrent context update must survive the refused rewrite. */
+  {
+    RewriteRequest req;
+    StaleHookCtx hctx;
+    unsigned char h_after[TREE_HASH_BYTES];
+    int rrc;
+    hctx.ns = "rw";
+    hctx.name = "eqRef";
+    memcpy(hctx.alt_hash, h_a0, TREE_HASH_BYTES);
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_BACK;
+    req.proposal_len = strlen(PROP_BACK);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    req.before_commit = mutate_target_hook;
+    req.before_commit_ctx = &hctx;
+    rrc = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 1 && strstr(outbuf, "\"kind\":\"db\"") != NULL
+               && store_lookup_name(db, "rw", "eqRef", h_after, &found) == SQLITE_OK && found
+               && memcmp(h_after, h_a0, TREE_HASH_BYTES) == 0,
+               "s6 concurrent context update survives rewrite refusal");
+    memcpy(hctx.alt_hash, h_eq1, TREE_HASH_BYTES);
+    check_cond(mutate_target_hook(&hctx, db) == 0, "s6 restore context after concurrency check");
+  }
+
+  /* 6. TOCTOU stale target inside BEGIN IMMEDIATE refuses with stale target. */
+  {
+    RewriteRequest req;
+    StaleHookCtx hctx;
+    int rrc;
+    hctx.ns = "rw";
+    hctx.name = "target";
+    memcpy(hctx.alt_hash, h_a0, TREE_HASH_BYTES);
+    memset(&req, 0, sizeof req);
+    req.db = db;
+    req.ns = "rw";
+    req.prog_path = "rw.lang";
+    req.proposal_text = PROP_BACK;
+    req.proposal_len = strlen(PROP_BACK);
+    req.query_name = "target";
+    req.k = 1u;
+    req.mode = CHECK_GUEST;
+    req.checker_hash = CHECKER_HASH;
+    req.embed_template = p_embed;
+    req.before_commit = mutate_target_hook;
+    req.before_commit_ctx = &hctx;
+    rrc = run_rewrite_capture(NULL, &req, out_path, outbuf, sizeof outbuf);
+    check_cond(rrc == 1
+               && strstr(outbuf, "\"constraint\":\"stale target\"") != NULL
+               && strstr(outbuf, "\"kind\":\"db\"") != NULL,
+               "s6 TOCTOU stale target detected inside BEGIN IMMEDIATE");
+  }
+
+  free(http_emb);
+  free(http_good);
+  free(http_bad_on);
+  free(http_bad_off);
+  db_close(db);
+  remove(s6_db);
+  remove(out_path);
+  arena_release(&arena);
+  model_template_free(&te);
+}
+
 int main(int argc, char **argv) {
   const char *root;
   const char *db_path;
@@ -1117,6 +1616,7 @@ int main(int argc, char **argv) {
   test_apply_faults_and_l2(root);
   test_review_regressions();
   test_vectors_store_and_embed_lookup(root, db_path);
+  test_rewrite_with_mocks(root, db_path);
   printf("modeltool: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails == 0 ? 0 : 1;
 }

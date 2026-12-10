@@ -1,6 +1,6 @@
 # graft-lang specification (draft)
 
-Status: draft at slice S5 (milestone M0 complete; M1 slices S3 to S5 complete).
+Status: draft at slice S6 (milestones M0 and M1 complete: slices S0 to S6).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -152,15 +152,18 @@ host models.
 | `retrieve` | `(k : Size) -> Code -> Codebase -> TopK k` | `top_k k (fun c => sim (embed q) (embed c)) (range cb)` (section 2, Retrieval; ruled `Q-S1-5 (a)`, `Q-S4-1 (a)`) |
 | `apply` | `Addr -> Code -> Code -> Option Code -> Code` | Checked candidate filler with deterministic splice fallback and boundary slices `codeOn`/`codeOff` enforcing L2 (on `phi` = snippet, off `phi` = original), paired with cubical `hcomp` box filler `applyFill` (section 2, Fast apply; section 3; ruled M2) |
 | `rewrite` | `(k : Size) -> Code -> Addr -> (Code -> Code) -> (Code -> Option Code) -> Codebase -> Codebase` | Pure model-free rewrite step: retrieves top-`k` sites, applies caller proposal and optional candidate via `apply`, and builds the updated `Codebase` (section 2, Retrieval; ruled M4, M5) |
-| `hcomp`, `hfill`, `compPath`, `compPathAssoc`, `transp`, `Glue` | Cubical TT primitives and domain defs | Open-box filling, internal filler path, path composition (`compPath = trans Code`) and associativity witness (`compPathAssoc` via `codeIsSet`), transport and univalence glueing for refactoring paths (section 2, Methodology, Fast apply, Univalence; S2 and S4) |
+| `meaningCode`, `muRange`, `rewriteMeaning` | `Meaning -> Code`, `Codebase -> FreeMon Meaning`, `(k : Size) -> Meaning -> Addr -> (Code -> Code) -> (Code -> Option Code) -> FreeMon Meaning -> FreeMon Meaning` | Meaning-level section (`CodeNorm` fold via `codeIsSet`), codebase range lift and meaning-side rewrite (`fmMap mu . rewriteEntries . fmMap meaningCode`, using `embedMeaning`; section 2, Compositionality; ruled `Q-S6-1 (a)`, D3) |
+| `hcomp`, `hfill`, `compPath`, `compPathAssoc`, `transp`, `Glue` | Cubical TT primitives and domain defs | Open-box filling, internal filler path, path composition (`compPath = trans Code`) and associativity witness (`compPathAssoc` via `codeIsSet`), transport and univalence glueing for refactoring paths (section 2, Methodology, Fast apply, Univalence; S2, S4 and S6) |
 
-Laws checked by the compiler and law suite (S6, `docs/PLAN.md` section 7):
+Laws discharged by the compiler, `examples/laws-s6.lang`, `build/modeltool` and
+the store suite (S6, `Q-S6-1 (a)`, `Q-S6-2 (a)`, `Q-S6-3 (a)`, `docs/PLAN.md`
+section 7):
 
-- L1 (path preservation of `embed`): `p : Path Code c c' |- Path Vec (embed c) (embed c')`, enforced by computing the stored vector on the canonical `langc fmt` normal form (M1).
-- L2 (boundary equations of `apply`): on `phi = 1` the result equals the snippet `s`; off `phi` the result equals the original `c`, enforced by boundary check and deterministic splice fallback (M2).
-- L3 (type-class morphism): `mu . rewrite = rewrite_Meaning . mu`.
-- L4 (rewrite composition): sequential rewrites compose by `compPath`.
-- L5 (univalence and refactoring): registered refactoring equivalences induce paths in `Code`, backed by built-in verified equivalences and user `Path` or `Glue` proof terms (ruling `Q-S1-4 (a)`).
+- L1 (path preservation of `embed`): `p : Path Code c c' |- Path Vec (embed c) (embed c')`, discharged by for-all `l1EmbedAssocRefl` and `l1EmbedPreservesPath`, concrete reassociation paths (`l1EmbedLeftRight`, `l1EmbedNested`, `l1EmbedTransport`), and shared stored vector keys on `codeAssoc` (`M1`).
+- L2 (boundary equations of `apply`): on `phi = 1` the result equals the snippet `s`; off `phi` the result equals the original `c`, discharged on rewrite-produced entries (splice, accepted candidate and fallback) via `codeOn`/`codeOff` and on host `rewrite` via `apply_check_l2` with deterministic splice fallback (`M2`).
+- L3 (type-class morphism): `muRange (rewrite ... cb) = rewriteMeaning ... (muRange cb)`, discharged as closed `refl` terms over `sampleCb` and `sampleCbAssoc` (splice, accepted candidate, fallback and zero-limit).
+- L4 (rewrite composition): refactoring step paths compose by `compPath` with `compPathAssoc`, and sequential `langc rewrite` transactions match a single composed `langc rewrite` in final `names` hashes and `txlog.root_hash`.
+- L5 (univalence and refactoring): `codeAssoc` is the built-in `Code` refactoring; user definitions whose checked type is `Path Code a b`, `Equiv A B`, or a `ua` / `Glue` path between types are classified as `defs.kind = 'equiv'` and survive `export` then `add`, while unproved equivalences refuse (`PATH_END` or `REFUSE_AXIOM`, `Q-S1-4 (a)`, `Q-S6-2 (a)`).
 
 Exact normal forms use two literal forms in both guest and kit mode.
 `realBits N` takes an unsigned 64-bit decimal literal and interprets its
@@ -319,6 +322,25 @@ WebFetch on 2026-12-08 under `Q-S1-10 (a)`):
   `<updated-code>...</updated-code>`, verifies both L2 boundary equations
   (off `phi` = original, on `phi` = snippet) and falls back cleanly to the
   deterministic splice (`MODEL` or `SPLICE`) on any fault or violation.
+  `langc [--kit] rewrite DB FILE --query NAME --k N [--apply-url URL]
+  [--apply-model ID] [--apply-template PATH] [--embed-url URL] [--embed-model ID]
+  [--embed-template PATH]` (S6, `Q-S6-4 (a)`, M4, M5, D1, D2) retrieves top-`k`
+  targets in M3 order (score descending, definition hash ascending) over stored
+  vectors in `NS = file_namespace(FILE)` using the stored vector of `NAME` (no
+  network for retrieval), refuses any proposal name outside top-`k` with
+  `"kind":"definition"` and `"constraint":"not retrieved"`, applies FastApply
+  (or public deterministic `apply_splice` when `--apply-url` is absent) over
+  each target body span `phi` with `apply_check_l2` verification, type-checks
+  context plus candidates using one read snapshot, optionally embeds all new,
+  rehashed and rechecked definitions before `BEGIN IMMEDIATE` (D6), ends the
+  read transaction, and re-reads target snapshots inside
+  `BEGIN IMMEDIATE` (faulting `"kind":"db"`, `"constraint":"stale target"` on
+  concurrent target change), verifies the codebase name-map root (faulting
+  `"constraint":"stale codebase"` if context changed), writes `defs`
+  (`'term'` or `'equiv'`), `refs`, `names`,
+  `checks` (`'typed'` and `'law'` under `CHECKER_HASH`), optional `vectors` and
+  one `txlog` row (`"verb":"rewrite"`), or rolls back completely with one JSON
+  fault line (`definition`, `law`, `type constraint`, `db` or `model`).
   `make check` uses only deterministic fault-injected shims (`build/modeltool`);
   a live Ollama smoke test is optional and manual.
 
@@ -341,25 +363,27 @@ The facts from `probe/CAPABILITY.md` that set the design:
 
 Output checks (`make check` via `test/gate.sh`, `test/review.sh`,
 `build/fronttool`, `build/pathtool`, `build/notraptool`, `build/storetool`,
-`build/modeltool` and `build/checkerhashtool`): 32 examples check (including
-guest `examples/base-signature.lang` and kit `examples/sim-bounds.lang`), 16
-parse refusals, 145 check refusals (after pruning pontoon `REFUSE_SIG`,
-`REFUSE_STATE`, `REFUSE_HISTORY_WRITE`, `REFUSE_LAW` and `REFUSE_MAP` and
-adding 6 S4 rows; keeping `REFUSE_CELL`, `REFUSE_TRAP`, `PATH_END`,
-`SYSTEM_COVER`, `GLUE_EQUIV` and domain rows), 8 kit-only refusals, 130 evals,
-32 IR lowerings, 6 IR refusals (including `test/ir/base-sim.lang`), 2 golden
-IR lowerings, 3 notrap module checks, 10 notrap bad rows, 12 spine evals, 35
-Wasm modules pass `wasm-validate`, `build/notraptool` and `wasm-objdump -x`,
-2332 differential cases compare Wasm against `langc eval` with 0 mismatches
-and 0 traps, the SQLite probe passes, 20 store checks pass (15 S3 store
-checks, S4 guest/kit `export` -> `add` identical-hash round-trip and
-`checker_hash` match, S5 `src/model/` R1 static scan, S5 pinned template hash
-verification, S5 `build/modeltool` with 81 deterministic fault-injection and
-vector-binding checks, and S5 CLI `eval --db` / `add --embed-url` checks), a
-dash scan forbids U+2013 and U+2014 outside `design/DESIGN.md`, and review,
-domain and path regressions pass. There is no axiom report because kit rule R2
-(`REFUSE_AXIOM`) refuses every axiom in a program. S7 adds the JS no-`throw`
-scan.
+`build/modeltool` and `build/checkerhashtool`): 33 examples check (including
+guest `examples/base-signature.lang`, guest `examples/laws-s6.lang` and kit
+`examples/sim-bounds.lang`), 16 parse refusals, 147 check refusals (including
+S6 unproved L5 equivalence rows `s6-unproved-equiv.lang` and
+`s6-axiom-equiv.lang`), 8 kit-only refusals, 130 evals, 33 IR lowerings, 6 IR
+refusals (including `test/ir/base-sim.lang`), 2 golden IR lowerings, 3 notrap
+module checks, 10 notrap bad rows, 12 spine evals, 36 Wasm modules pass
+`wasm-validate`, `build/notraptool` and `wasm-objdump -x`, 2332 differential
+cases compare Wasm against `langc eval` with 0 mismatches and 0 traps, the
+SQLite probe passes, 25 store checks pass (15 S3 store checks including host
+top-`k` tie-break order, S4 guest/kit `export` -> `add` round-trip, S5
+`src/model/` R1 static scan, S5 pinned template hashes, `build/modeltool` with
+109 deterministic fault-injection and atomic rewrite checks, S5 CLI `eval --db`
+/ `add --embed-url`, S6 `equiv` kind classification and `export` -> `add`
+round-trip, S6 CLI `rewrite` commit + `law` checks + post-rewrite `export` ->
+`add` hash stability, S6 `rewrite` refusals and rollbacks including law
+violation and `block-txlog`, S6 L4 sequential vs composed `rewrite` `txlog`
+chain, and S6 `src/db/` R1 static scan), a dash scan forbids U+2013 and U+2014
+outside `design/DESIGN.md`, and review, domain and path regressions pass. There
+is no axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in
+a program. S7 adds the JS no-`throw` scan.
 
 ## 9. Open items
 
@@ -466,6 +490,10 @@ O20 records the host CLI gap found by the probe.
   `embed`, `mu` and `top_k` are folds over `Code` into those sets; the M1
   stored-vector key is an assoc-normal-form hash, so the `codeAssoc` case
   is `refl`.
+- O22 (`Q-S6-1` to `Q-S6-4`). S6 laws L1 to L5 discharge form, L5 `equiv`
+  classification, L4 composition scope and atomic `rewrite` CLI. RULED
+  2026-12-10 (USER): all (a), with defaults D1 to D3 (`docs/PLAN.md` sections
+  1 and 11). Implemented in S6.
 
 ## 10. Milestones
 
@@ -476,16 +504,16 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests; S13 close and full gate audit |
 
-Status (M1, 2026-12-10): M0 is complete (S0 at `4dba639`, S1 at `6613505`, S2
-at `fb52e86`). M1 slices S3 (`eabca38`), S4 (`93678b2`) and S5 (staged) are
-complete: S5 ruled `Q-S5-1 (a)`, pinned `models/coderankembed.prompt` and
-`models/fastapply.prompt` (hashes in `PIN`), implemented the strictly R1
-integer-only Ollama HTTP client with `NetOps` fault-injection shims
-(`src/model/http.{c,h}`, `src/model/model.{c,h}`), CodeRankEmbed Q8_0 adapter
-with exact integer L2 quantization and `vectors` binding (`src/model/embed.{c,h}`,
-`src/model/bind.{c,h}`, `src/db/store.{c,h}`, read-only `Machine.embed_lookup`),
-FastApply-1.5B Q8_0 adapter with L2 boundary verification and deterministic
-splice fallback (`src/model/apply.{c,h}`), CLI wiring (`add --embed-url`,
-`eval --db`, `apply`), and `build/modeltool` (81 checks, 20 total store checks,
-0 failures). S6 (atomic `rewrite` transactions and laws L1 to L5 regression
-suite) is next.
+Status (M1 complete, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2 `fb52e86`)
+and M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 staged) are complete. S6
+ruled `Q-S6-1` to `Q-S6-4` all (a) with defaults D1 to D3, added `meaningCode`,
+`embedMeaning`, `muRange` and `rewriteMeaning` to `domain/domain.lang`, added
+the L1 to L5 guest suite `examples/laws-s6.lang` and L5 refusal rows, added
+`defs.kind = 'equiv'` classification and `export` -> `add` round-trip, added
+`checks.kind = 'law'` rows and `STORE_KIND_LAW` (`"law"`), added host top-`k`
+over stored vectors (`store_topk_vectors`), public `apply_splice`, atomic
+`store_rewrite` with in-transaction TOCTOU target re-verification and
+`model_rewrite_run` (`src/model/rewrite.{c,h}`), wired `langc [--kit] rewrite`
+in `src/main.c`, and gated everything with 25 store checks including 109
+`build/modeltool` checks (0 failures). Milestone M2 starts with S7 (`--wasm`
+no-trap, `--esm` no-`throw`, `--txn` JSON transaction and differential gate).

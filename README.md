@@ -8,14 +8,16 @@ definition has the hash of its syntax tree as its key. Text files are an
 input format and an export view.
 
 It comes from lang-template with the tcc-wasm host (TinyCC). Status: M0
-complete (slices S0 to S2) and M1 slices S3 to S5 complete (SQLite `3.54.1`
+complete (slices S0 to S2) and M1 complete (slices S3 to S6: SQLite `3.54.1`
 codebase database `graft.db`, SHA-256 content hashing, atomic `add`/`rename`/
-`export` and 8-kind `query` CLI, model-free base signature `Code`,
-`Codebase`, `Meaning`, `Vec`, `Real`, `mu`, `embed`, `sim`, `top_k`, `range`,
-`retrieve`, `apply`, `compPath` and `rewrite`, plus S5 host models
-CodeRankEmbed Q8_0 and FastApply-1.5B Q8_0 over fault-injected plain-HTTP
-Ollama shims with pinned templates in `models/`). `docs/PLAN.md` holds the
-rulings, the readings, the slices and the open questions.
+`export`/`rewrite` and 8-kind `query` CLI, base signature `Code`, `Codebase`,
+`Meaning`, `Vec`, `Real`, `mu`, `meaningCode`, `muRange`, `embed`, `sim`,
+`top_k`, `range`, `retrieve`, `apply`, `compPath`, `rewrite` and
+`rewriteMeaning`, host models CodeRankEmbed Q8_0 and FastApply-1.5B Q8_0 over
+fault-injected plain-HTTP Ollama shims with pinned templates in `models/`, and
+the L1 to L5 cubical laws regression suite in `examples/laws-s6.lang`).
+`docs/PLAN.md` holds the rulings, the readings, the slices and the open
+questions.
 
 ## When to use graft-lang (draft)
 
@@ -33,7 +35,7 @@ rulings, the readings, the slices and the open questions.
 - `docs/PLAN.md`: the rulings, the readings, the slices and the open
   questions.
 - `AGENTS.md`: how an agent uses the language (draft).
-- `SPEC.md`: the specification (draft at slice S5).
+- `SPEC.md`: the specification (draft at slice S6).
 - `models/`: pinned prompt templates for CodeRankEmbed Q8_0 and FastApply-1.5B
   Q8_0 (SHA-256 hashes in `PIN`).
 - `formers/FORMERS.md`: the type formers. `formers/tcc-wasm.md` gives their

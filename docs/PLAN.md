@@ -124,6 +124,47 @@ The USER ruled these on 2026-12-09 (S3 STEP 1, one dialog).
   `make check` runs only deterministic fault-injected HTTP shims. A live
   Ollama smoke test is optional and manual.
 
+### The S6 rulings
+
+The USER accepted S5 commit `9b76190` (tree `2c413e29`, S5 plus a review delta
+of 11 files, 81 `modeltool` checks) as the S6 baseline, and ruled Q-S6-1 to
+Q-S6-4 on 2026-12-10 (S6 STEP 1, one dialog).
+
+- Q-S6-1 (a). Law form. S6 discharges L1 to L5 with a closed suite and law
+  rows. `examples/laws-s6.lang` holds checked `refl` and `Path` terms on
+  concrete codebases, and keeps the for-all terms that already hold (for
+  example `embedAssocRefl`). Each `rewrite` transaction also writes
+  `checks.kind = 'law'` rows (L1 shared vector key, L2 `apply_check_l2`, L3
+  closed recheck). S6 adds no new kernel proof rule, because `apply`,
+  `codeOn`, `codeOff`, `rewriteEntries` and `top_k` are C builtins that stay
+  stuck on open arguments.
+- Q-S6-2 (a). L5 user equivalences. Classify by type shape. A definition whose
+  checked type is `Path Code a b`, `Equiv A B`, or a `ua` / `Glue` path
+  between types is stored with `kind = 'equiv'` and survives `export` then
+  `add`. An unproved equivalence is a checker refusal (no axioms,
+  `REFUSE_AXIOM`). The only built-in `Code` refactoring stays `codeAssoc`, so
+  the L1 vector key stays shared.
+- Q-S6-3 (a). L4 scope. L4 terms compose refactoring steps (`Path Code` from
+  `codeAssoc` or L5 equivalences) by `compPath`, with `compPathAssoc` rows. A
+  store row checks that two sequential `rewrite` transactions give the same
+  final hashes as the composed rewrite, through the `txlog` chain.
+- Q-S6-4 (a). `rewrite` CLI. `langc [--kit] rewrite DB FILE --query NAME --k N`
+  plus the apply flags (`--apply-url`, `--apply-model`, `--apply-template`)
+  and the embed flags (`--embed-url`, `--embed-model`, `--embed-template`).
+  `FILE` is the caller frontier proposal (M5): one `def` for each retrieved
+  name, and `phi` is the body span of that definition. The namespace comes
+  from the `FILE` name, as with `add`. The query vector is the stored vector
+  of `NAME`, so retrieval uses no network. The transaction reads each target
+  again inside `BEGIN IMMEDIATE` and faults if the target changed. New and
+  rehashed definitions get vectors only with `--embed-url`, as with `add`. A
+  name in `FILE` that is not in the top-`k` set is a fault
+  (`"kind":"definition"`, constraint `not retrieved`).
+- S6 defaults (D1 to D3). D1: `checks.kind = 'law'` rows use the existing
+  `CHECKER_HASH`. D2: host top-`k` order is the M3 order (score descending,
+  then definition hash ascending, then truncate to `k`). D3: `rewriteMeaning`
+  and `meaningCode` go into `domain/domain.lang`; the checker hash moves and
+  gate row 12 re-checks stored definitions.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -529,3 +570,31 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   through a summary tool. (a) S5 stores each prompt template as a file in
   the repository, and the USER confirms the text against the card. (b) The
   USER supplies the raw card files.
+- Q-S6-1. RULED 2026-12-10 (USER): (a).
+  (section 8, laws L1 to L5 form). Builtins (`apply`, `codeOn`, `codeOff`,
+  `rewriteEntries`, `top_k`) stay stuck on open arguments. (a) Discharge L1 to
+  L5 with a closed suite (`examples/laws-s6.lang`), keep existing for-all
+  terms, and write `checks.kind = 'law'` rows on each `rewrite` transaction
+  with no new kernel proof rule. (b) Add new kernel proof rules for open
+  builtin reductions.
+- Q-S6-2. RULED 2026-12-10 (USER): (a).
+  (section 8, law L5 user equivalences). How to classify `defs.kind = 'equiv'`
+  and handle unproved equivalences. (a) Classify by checked type shape
+  (`Path Code a b`, `Equiv A B`, or `ua` / `Glue` path between types),
+  round-trip through `export` then `add`, refuse unproved equivalences with
+  `REFUSE_AXIOM`, and keep `codeAssoc` as the only built-in `Code`
+  refactoring. (b) Require an explicit source annotation.
+- Q-S6-3. RULED 2026-12-10 (USER): (a).
+  (section 8, law L4 composition scope). (a) Compose refactoring steps
+  (`Path Code` from `codeAssoc` or L5 equivalences) by `compPath` with
+  `compPathAssoc` rows, and verify sequential `rewrite` composition through
+  the `txlog` chain in the store suite. (b) Add a new rewrite trace type to
+  the domain.
+- Q-S6-4. RULED 2026-12-10 (USER): (a).
+  (section 6, M4 and M5 `rewrite` CLI). (a) `langc [--kit] rewrite DB FILE
+  --query NAME --k N` with optional apply and embed flags; `FILE` is the
+  caller frontier proposal keyed by retrieved name with body span `phi`;
+  `--query NAME` uses a stored vector with no network; re-read targets inside
+  `BEGIN IMMEDIATE`; fault names outside top-`k` as `"kind":"definition"`,
+  constraint `not retrieved`. (b) Single `--snippet`/`--phi-off`/`--phi-len`
+  flags or live query embedding.
