@@ -1,6 +1,6 @@
-# graft-lang specification (draft)
+# graft-lang specification
 
-Status: draft at slice S11 (milestones M0, M1 and M2 complete; M3 slices S10 agent CLI and S11 docs and token comparison complete).
+Status: final at slice S13 (milestones M0, M1, M2 and M3 complete; slices S0 to S13).
 `graft-lang` is the language name (`design/DESIGN.md` section 5).
 
 ## 1. Purpose
@@ -98,15 +98,17 @@ gates every built Wasm module.
 - **Monad** (F5): `pure`, `map` and `bind` on `Option`, `Sum E` and `List`
   (all three provided by the host kit). The design uses `List` for codebase
   ranges and retrieval outputs, and `Option` / `Sum` for total error values
-  under R1 (database and transport faults, E-3 and E-4). The host does not
-  yet provide the quotient cell monad structure for `Code` (path
-  constructors for registered refactoring equivalences, M1 and L5; planned
-  for S2, O15).
+  under R1 (database and transport faults, E-3 and E-4). Since S2 and S4 the
+  host provides the HIT cell structure for `Code` (path constructors
+  `codeAssoc` and `codeSquash` for registered refactoring equivalences, M1
+  and L5; `Q-S1-4 (a)`, `Q-S4-2 (a)`, `Q-S13-1 (a)`, O15, O21, O29; higher
+  cubes for multi-site coherent rewrites are deferred post-v1).
 - **Algebra** (F6, F7): `fold` on `Nat`, `List` and domain families (`Kind`,
   `Entry`, `Addr`, and closed `Code` at compile time; run-time `Code` trees
   hit `REFUSE_RUNTIME_TREE`, O18). `unfold` into `List` with a `Nat` step
-  limit (provided by the host kit). Dual guarded observation (cocells) is
-  not in the host kit and is planned for S2 (O15).
+  limit (provided by the host kit). Dual guarded observation (cocells,
+  guarded `cofamily` such as `Stream`) is provided since S2 (`Q-S2-4 (a)`,
+  O15).
 - **Filterable** (F8): `filter` on `Option` and `List` (provided by the
   host kit; used in baseline `termWeight` and retrieval filtering).
 
@@ -486,26 +488,34 @@ IR refusal checks (no output created), 2 deterministic ELF64 byte pins
 plus 8 CLI/file rows), 28 in-process + 2 `--cli` `build/rvchecktool` rows, the
 SQLite probe passes, 29 store checks pass (15 S3 store checks including host
 top-`k` tie-break order, S4 guest/kit `export` -> `add` round-trip, S5
-`src/model/` R1 static scan, S5 pinned template hashes, `build/modeltool` with
-143 deterministic fault-injection, atomic rewrite and `--txn`/`apply-txn`
-checks, S5 CLI `eval --db` / `add --embed-url`, S6 `equiv` kind classification
-and `export` -> `add` round-trip, S6 CLI `rewrite` commit + `law` checks +
-post-rewrite `export` -> `add` hash stability, S6 `rewrite` refusals and
-rollbacks including law violation and `block-txlog`, S6 L4 sequential vs
-composed `rewrite` `txlog` chain, S6 `src/db/` R1 static scan covering
-`src/db/txn.c`, S7 `--txn` dry-run emit + `apply-txn` commit matching direct
-`rewrite`, S7 replay stale-codebase and 0-repoint refusals, S7 `apply-txn`
-rollbacks across malformed, truncated, schema, checker hash, empty repoints,
-claim mismatch and law violation, and S7/S8/S9/S10 R1 static scans over
-`src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c`, `src/base/keccak.c`,
-`src/fmt.c`, `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`), 8 EVM CLI
-refusals, 2 EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM
-`txn/v1` checks, 10 optional Constantinople geth `evm` differential checks,
-`build/fmttool unit` and `fixed` across 35 files (0 skipped, 0 diffs), 16
-`fmt` CLI checks (including `add` DB hash invariance), 48 `check --json`
-checks (including 56 hints / 0 missing), `build/mcptool unit` and `serve` (45
-requests / 23 tool calls / 23 error checks, DB SHA-256 read-only invariance)
-plus 5 `mcp` CLI refusals, a dash scan forbids U+2013 and U+2014 outside
+`src/model/` R1 static scan, S5 pinned template hashes, `build/modeltool`
+deterministic fault-injection, atomic rewrite and `--txn`/`apply-txn` checks
+(0 failed), S5 CLI `eval --db` / `add --embed-url`, S6 `equiv` kind
+classification and `export` -> `add` round-trip, S6 CLI `rewrite` commit +
+`law` checks + post-rewrite `export` -> `add` hash stability, S6 `rewrite`
+refusals and rollbacks including law violation and `block-txlog`, S6 L4
+sequential vs composed `rewrite` `txlog` chain, S6 `src/db/` R1 static scan
+covering `src/db/txn.c`, S7 `--txn` dry-run emit + `apply-txn` commit matching
+direct `rewrite`, S7 replay stale-codebase and 0-repoint refusals, S7
+`apply-txn` rollbacks across malformed, truncated, schema, checker hash, empty
+repoints, claim mismatch and law violation, and S7/S8/S9 R1 static scans over
+`src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c` and `src/base/keccak.c`),
+8 EVM CLI refusals, 2 EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21
+EVM `txn/v1` checks, 10 optional Constantinople geth `evm` differential checks,
+S10 fail-closed R1 static scans (`src/fmt.c`, `src/check_json.c`,
+`src/jsonin.c`, `src/mcp.c`), `build/fmttool unit` and `fixed` across 35 files
+(0 skipped, 0 diffs), 16 `fmt` CLI checks (including `add` DB hash invariance),
+48 `check --json` checks (including 56 hints / 0 missing), `build/mcptool unit`
+and `serve` (45 requests / 23 tool calls / 23 error checks, DB SHA-256
+read-only invariance) plus 5 `mcp` CLI refusals, S11 fail-closed R1 static
+scans (`test/skilltool.c`, `test/tokcount.c`), `skill` (5 examples, 31 commands
+replayed, 4 targets verified, 0 failed), `tokens` (15 files counted, table
+reproduced), S12 fail-closed R1 static scans (`src/serve*.c`, `src/base64.c`,
+`src/rvexec.c`, `gen/assets.c`, `test/servetool.c`, `test/disctool.c`), S13
+shipped-source R1 static scan (`r1 shipped scan: 35 files checked, 1 allowed
+comment`, covering all 75 shipped `src/` files), `serve stdio` (22 rows + 11
+CLI refusals), `serve pay` (53 rows), `discovery` (5 files, 4 served routes
+matched, 0 failed), a dash scan forbids U+2013 and U+2014 outside
 `design/DESIGN.md`, and review, domain and path regressions pass. There is no
 axiom report because kit rule R2 (`REFUSE_AXIOM`) refuses every axiom in a
 program.
@@ -515,7 +525,9 @@ program.
 O1 to O11 are the S1 rulings `Q-S1-1` to `Q-S1-11` (`docs/PLAN.md` sections
 1 and 11; verbatim answers in `graft-lang-work/USER-ASK.md` section 6). O12
 to O19 are the eight later-slice questions of `docs/PLAN.md` section 11.
-O20 records the host CLI gap found by the probe.
+O20 records the host CLI gap found by the probe. O21 records `Q-S4-2`; O22
+to O29 record the S6 to S13 ruling sets. O1 to O11 were implemented across
+S1 to S12. Every O-row is closed (S13).
 
 - O1 (`Q-S1-1`). Scope of `Code`, `Meaning` and `mu`. RULED 2026-12-08
   (USER): (a) `Code` is `graft-lang` definitions only in v1; `Meaning` is
@@ -591,18 +603,18 @@ O20 records the host CLI gap found by the probe.
   `formers/tcc-wasm.md` F6, F15): only `domain/domain.lang` can declare a
   family (`REFUSE_DATA`), constructors take parameter arguments first, and
   run-time folds over two-branch trees refuse with `REFUSE_RUNTIME_TREE`.
-  Ruled 2026-12-09 `Q-S4-1 (a)` (`docs/PLAN.md` section 1): `Real` is the
+  RULED 2026-12-09 (USER): `Q-S4-1 (a)` (`docs/PLAN.md` section 1): `Real` is the
   exact signed `i64` score, `Vec` is 768 x `int16` fixed point, `sim` is the
   exact `i64` dot product (bound `768 * 2^30`, no float), `Name` stays only
   if an operation uses it, `top_k` has the static `k` in its type, and
   `range : Codebase -> FreeMon Code`. S4 also prunes the unused pontoon
-  checks of `Q-S2-6 (a)`.
+  checks of `Q-S2-6 (a)`. Implemented in S4.
 - O19 (`Q-S5-1`). Byte-exact prompt templates and embed context length
   alignment (CodeRankEmbed card 8192 vs local Ollama 2048; S1 fetched the
   cards through a summary model, not raw bytes). RULED 2026-12-09 (USER):
   (a). Pinned template files in `models/`, `model_hash` over model id and
   template bytes, embed input cap 2048 tokens, gate on fault-injected
-  shims only (live Ollama smoke test manual).
+  shims only (live Ollama smoke test manual). Implemented in S5.
 - O20. Single-file CLI input and absent database, target and agent
   subcommands. Probe-forced (`probe/CAPABILITY.md` sections 1, 2 and 5):
   `langc` accepted one file only, rejected `import` and `--json`, and output
@@ -610,13 +622,13 @@ O20 records the host CLI gap found by the probe.
   implemented in S3; S7 implemented T1 targets (`--wasm`, `--esm`, `--txn` and
   `apply-txn`); T2 proof forms were implemented in S8 (`--riscv`) and S9
   (`--evm`), completing M2; S10 implemented the agent CLI verbs (`fmt`,
-  `check --json`, `mcp`).
+  `check --json`, `mcp`); S12 implemented `serve`. Closed in S12.
 - O21 (`Q-S4-2`). Law L1 on the HIT `Code` for `embed`, `mu` and `top_k`.
   RULED 2026-12-09 (USER): (a) `Vec` and `Real` get total builtin set
   proofs (`vecIsSet`, `realIsSet`: finite data with decidable equality);
   `embed`, `mu` and `top_k` are folds over `Code` into those sets; the M1
   stored-vector key is an assoc-normal-form hash, so the `codeAssoc` case
-  is `refl`.
+  is `refl`. Implemented in S4.
 - O22 (`Q-S6-1` to `Q-S6-4`). S6 laws L1 to L5 discharge form, L5 `equiv`
   classification, L4 composition scope and atomic `rewrite` CLI. RULED
   2026-12-10 (USER): all (a), with defaults D1 to D3 (`docs/PLAN.md` sections
@@ -684,6 +696,17 @@ O20 records the host CLI gap found by the probe.
   and `build/disctool` with S12 R1 static scans; `CHECKER_FILES` and
   `CHECKER_HASH` untouched). RULED 2026-12-10 (USER): all (a) (`docs/PLAN.md`
   sections 1, 9 and 11). Implemented in S12.
+- O29 (`Q-S13-1` to `Q-S13-3`). S13 M3 close and full gate audit (restate
+  `docs/PLAN.md` section 4 domain cell reading as built and defer higher cubes
+  for multi-site coherent rewrites post-v1; add S13 R1 static scan in
+  `test/gate.sh` over all 35 remaining shipped `src/` files with explicit paths
+  and a gate-side exact-text allowance for the pinned comment at
+  `src/front/eval.c:1614`, so all 75 shipped `src/` files are scanned; change
+  S10, S11 and S12 `if rg` scans to require exit status 1; keep the 13
+  pre-S11 host-side harness files unscanned and state the exclusions including
+  `test/rvchecktool.c:739` `getenv` in `docs/VALIDATION.md`; `CHECKER_FILES`
+  and `CHECKER_HASH` untouched). RULED 2026-12-10 (USER): all (a)
+  (`docs/PLAN.md` sections 1, 4 and 11). Implemented in S13.
 
 ## 10. Milestones
 
@@ -694,10 +717,10 @@ O20 records the host CLI gap found by the probe.
 | M2 | S7 run targets (`--wasm` no-trap, `--esm` no-`throw`, `--txn` JSON transaction); S8 RISC-V zkVM ELF (`--riscv`, SP1 v6.3.1); S9 EVM anchor bytecode (`--evm`) |
 | M3 | S10 agent CLI (`fmt`, `check --json`, `mcp`); S11 docs and token comparison (`SKILL.md`, `AGENTS.md`, `docs/TOKENS.md`); S12 discovery and x402 payment manifests (`langc serve`, `server.json`, `docs/openapi.yaml`, `llms.txt`, `.well-known/ai-donate.json`, `funding.json`); S13 close and full gate audit |
 
-Status (M3 S12 staged, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
+Status (plan closed in S13, 2026-12-10): M0 (S0 `4dba639`, S1 `6613505`, S2
 `fb52e86`), M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`), M2
-(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) and M3 S10 (`8345e39`) and S11
-(`4e0fb59`) are complete; M3 S12 is staged. S12 adds the native HTTP/1.1 +
+(S7 `479819a`, S8 `cba72f3`, S9 `617497b`) and M3 (S10 `8345e39`, S11
+`4e0fb59`, S12 `1f6ac98`, S13 close) are complete. S12 adds the native HTTP/1.1 +
 x402 v2 server `langc serve` and machine-readable discovery and funding
 manifests under rulings `Q-S12-1` to `Q-S12-4` (all (a)), keeping
 `CHECKER_FILES` and `CHECKER_HASH` untouched: `src/serve.{c,h}`,
@@ -710,4 +733,6 @@ manifests under rulings `Q-S12-1` to `Q-S12-4` (all (a)), keeping
 `test/disctool.c` (`build/disctool`), gated across 18 TinyCC + Clang targets,
 22 `--stdio` serve rows, 11 serve CLI refusals, 53 `servetool` paid/socketpair/
 NetOps rows, 5 discovery files and 4 served routes in `disctool`, and S12 R1
-static scans. Slice S13 (close and full gate audit) comes next.
+static scans. S13 closes the plan with the full gate audit (`Q-S13-1` to
+`Q-S13-3` all (a), all 75 shipped `src/` files R1-scanned, S10/S11/S12 scans
+fail-closed, 0 failures, 0 open blockers).

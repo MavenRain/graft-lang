@@ -1632,8 +1632,10 @@ fi
 
 # S10: M3 agent CLI (langc fmt, langc check --json, langc mcp; Q-S10-1 to Q-S10-4).
 # R1 static scan over src/fmt.c, src/check_json.c, src/jsonin.c, src/mcp.c.
-if rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
-    src/fmt.c src/check_json.c src/jsonin.c src/mcp.c >/dev/null; then
+s10_rc=0
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+    src/fmt.c src/check_json.c src/jsonin.c src/mcp.c >/dev/null 2>&1 || s10_rc=$?
+if [ "$s10_rc" -ne 1 ]; then
   echo "FAIL s10 R1 static scan: banned call or float/double in S10 agent sources"
   fail=$((fail + 1))
 fi
@@ -1864,8 +1866,10 @@ mcp_usage extra-arg build/langc mcp extra
 echo "$mcp_serve_out; cli refusals: $mcp_cli checked"
 
 # S11: M3 docs and offline token comparison (SKILL.md, AGENTS.md, README.md, docs/TOKENS.md; Q-S11-1 to Q-S11-4).
-if rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
-    test/skilltool.c test/tokcount.c >/dev/null; then
+s11_rc=0
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+    test/skilltool.c test/tokcount.c >/dev/null 2>&1 || s11_rc=$?
+if [ "$s11_rc" -ne 1 ]; then
   echo "FAIL s11 R1 static scan: banned call or float/double in S11 tools"
   fail=$((fail + 1))
 fi
@@ -2028,11 +2032,36 @@ fi
 
 # S12: M3 discovery and x402 payment manifests (langc serve, server.json,
 # docs/openapi.yaml, llms.txt, .well-known/ai-donate.json, funding.json; Q-S12-1 to Q-S12-4).
-if rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+s12_rc=0
+rg -n '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
     src/serve.c src/serve_cfg.c src/serve_net.c src/base64.c src/rvexec.c \
-    gen/assets.c test/servetool.c test/disctool.c >/dev/null; then
+    gen/assets.c test/servetool.c test/disctool.c >/dev/null 2>&1 || s12_rc=$?
+if [ "$s12_rc" -ne 1 ]; then
   echo "FAIL s12 R1 static scan: banned call or float/double in S12 serve sources or tools"
   fail=$((fail + 1))
+fi
+
+# S13: R1 static scan over all 35 remaining shipped src/ files (Q-S13-2 (a)).
+# Explicit paths (no glob) so any renamed or missing file fails with rc 2.
+# The single allowed hit is the pinned comment in src/front/eval.c:1614 (a CHECKER_FILES member).
+s13_expect='src/front/eval.c:1614:   Bound: |sim| <= 768 * 2^30 < 2^40, no float, no overflow. */'
+printf '%s\n' "$s13_expect" >"$tmp/s13-r1.expect"
+s13_rc=0
+rg -n -H --no-heading --color=never '\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b' \
+    src/assets.h src/base/keccak.h src/base/sha256.c src/base/sha256.h \
+    src/base64.h src/check_json.h src/esm.h src/evm.h src/fmt.h \
+    src/front/ast.h src/front/base.c src/front/base.h src/front/check.c \
+    src/front/check.h src/front/core.h src/front/eval.c src/front/front.c \
+    src/front/front.h src/front/lexer.c src/front/lexer.h src/front/lower.c \
+    src/front/lower.h src/front/parser.c src/front/parser.h \
+    src/ir.h src/jsonin.h src/main.c src/mcp.h src/riscv.h src/rvexec.h \
+    src/serve.h src/serve_cfg.h src/serve_net.h src/target.h src/wasmop.h \
+    >"$tmp/s13-r1.txt" 2>"$tmp/s13-r1.err" || s13_rc=$?
+if [ "$s13_rc" -ne 0 ] || [ -s "$tmp/s13-r1.err" ] || ! cmp -s "$tmp/s13-r1.txt" "$tmp/s13-r1.expect"; then
+  echo "FAIL s13 R1 shipped scan: rc=$s13_rc hits=$(wc -l <"$tmp/s13-r1.txt" | tr -d ' ') err=$(head -n 1 "$tmp/s13-r1.err")"
+  fail=$((fail + 1))
+else
+  echo "r1 shipped scan: 35 files checked, 1 allowed comment"
 fi
 
 serve_rows=0

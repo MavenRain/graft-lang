@@ -22,20 +22,21 @@ transactions; T2 proof form `--riscv` static RV64IM ELF64 for SP1 v6.3.1 with
 `build/rvtool`, `examples/zkcore.lang` and a 4-way differential gate; and T2
 proof form `--evm` chain-agnostic Constantinople EVM anchor bytecode with
 `build/evmtool` verifier, in-process interpreter and `txn/v1` calldata
-bridge), and M3 slices S10, S11 and S12 complete (S10 agent CLI: `langc fmt
+bridge), and M3 complete (slices S10 to S13; S10 agent CLI: `langc fmt
 [--check]`, `langc check --json` with `docs/CHECK-JSON.md`, and read-only
 stdio JSON-RPC 2.0 `langc [--db DB] mcp` server with 7 tools; S11 agent docs
 and offline token comparison: `SKILL.md` with 5 graded verified examples,
 final `AGENTS.md`, final `README.md` decision table, and reproducible
 `docs/TOKENS.md` against Python and Rust; S12 discovery and x402 v2 payment
 manifests: native `langc [--db DB] serve` with 4 free embedded GET routes and
-3 paid POST routes `/v1/verify-txn`, `/v1/check-laws` and `/v1/replay-apply`,
+3 paid POST routes `/v1/verify-txn`, `/v1/check-laws` and `/v1/replay-apply`
+(a deterministic re-execution check, not a cryptographic proof),
 `server.json`, `docs/openapi.yaml`, `docs/SERVE.md`,
 `docs/serve.example.json`, `llms.txt`, `.well-known/ai-donate.json`, and
 `funding.json`, version `0.12.0` everywhere, no repo `.github/FUNDING.yml`
-because account-wide `MavenRain/.github/FUNDING.yml` applies). Slice S13
-(close and full gate audit) comes next. `docs/PLAN.md` holds the rulings,
-readings, slices, and open questions.
+because account-wide `MavenRain/.github/FUNDING.yml` applies; S13 close and
+full gate audit). The M0 to M3 plan is closed. `docs/PLAN.md` holds the
+rulings, readings, slices, and the ruled questions (none open).
 
 ## When to use graft-lang
 
@@ -75,8 +76,8 @@ readings, slices, and open questions.
 
 - `design/DESIGN.md`: the request, verbatim. It is the only source of the core
   types and core operations.
-- `docs/PLAN.md`: the rulings (`Q-S1-1` to `Q-S12-4`), readings M1 to M7,
-  slices, and open questions.
+- `docs/PLAN.md`: the 53 rulings (`Q-S1-1` to `Q-S13-3`), readings M1 to M7,
+  slices, and the ruled questions (none open).
 - `SPEC.md`: the language specification.
 - `SKILL.md` and `AGENTS.md`: the Agent Skills guide (5 graded examples) and
   coding-agent instructions.

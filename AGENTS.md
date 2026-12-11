@@ -117,7 +117,11 @@ HTTP and x402 v2 server (`langc serve`, `docs/SERVE.md`):
   Only `domain/domain.lang` can declare a `family` or `cofamily`
   (`REFUSE_DATA`). Axioms (`REFUSE_AXIOM`) and general recursion
   (`REFUSE_REC`) are refused. Do not use `abort`, `exit`, `_Exit`, `assert`,
-  `float`, or `double` in compiler backends, database, model, or agent code.
+  `strtod`, `strtof`, `getenv`, `raise`, `float`, or `double` in shipped `src/`
+  sources, `gen/assets.c`, or S11/S12 test tools (`test/gate.sh` enforces R1
+  static scans over all 75 shipped `src/` files with one pinned comment
+  allowance at `src/front/eval.c:1614`; `docs/VALIDATION.md` lists the 7 scan
+  blocks and the 13 excluded host-side harness files).
 - `CHECKER_FILES` and `CHECKER_HASH`: `Makefile` hashes `domain/domain.lang`,
   `src/db/tree.{c,h}`, and `src/front/*.{c,h}` (excluding `lower.{c,h}`). Do
   not modify those files unless the slice explicitly changes the checker or

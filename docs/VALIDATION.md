@@ -3,10 +3,12 @@
 Date: 2026-12-10. TinyCC: `0.9.28rc 2026-09-04 mob@0fb54300` (AArch64
 Darwin), Node `v23.10.0`, `wasm-validate` `1.0.39`, `wasm-objdump`
 `1.0.39`, `wat2wasm` `1.0.39`, SQLite amalgamation `3.54.1`, optional geth
-`evm` `1.14.12-stable`. Host executable: `build/langc` on S11 commit `4e0fb59`
-with slice S12 changes on disk (M3 discovery and x402 v2 payment manifests).
+`evm` `1.14.12-stable`. Host executable: `build/langc` on S12 commit `1f6ac98`
+with slice S13 close changes on disk (M3 close and full gate audit: S13
+shipped-source R1 static scan, fail-closed S10/S11/S12 R1 scans, and final
+close documentation).
 
-The S12 clean gate passed (`graft-lang-work/s12/S12-gate.log`). The gate
+The S13 final clean gate passed (`graft-lang-work/s13/S13-gate.log`). The gate
 runs `make clean` then builds `build/langc`, `build/fronttool`,
 `build/pathtool`, `build/notraptool`, `build/esmtool`, `build/rvtool`,
 `build/rvchecktool`, `build/evmtool`, `build/storetool`, `build/modeltool`,
@@ -30,19 +32,22 @@ deterministic ELF64 byte pins (`natops.elf`, `algebra.elf`), 71 RISC-V bad
 rows (63 mutated ELF rows in `test/rvcheck/expect.txt` plus 8 CLI/file rows),
 28 in-process + 2 `--cli` `build/rvchecktool` rows, the SQLite `3.54.1` probe
 (`user_version 1`, `tables 6`, `defs 1`, `foreign_keys 1`), 29 store checks
-(all S3 to S7 checks, 143 `build/modeltool` checks with 0 failed, and R1
-static scans), 8 EVM CLI refusals and refused-build output-preservation
-checks, 2 EVM creation-hex byte pins (0 mismatches), 54 in-process EVM suite
-checks, 42 EVM bad bytecode and hex rows (36 in-process + 6 CLI `verify`), 21
-EVM `txn/v1` `calldata` and integration checks, 10 Constantinople geth `evm`
-differential checks (skips cleanly if `evm` absent), `build/fmttool unit` ok
-and `fixed` across 35 files (0 skipped, 0 diffs), 16 `fmt` CLI checks, 48
-`check --json` checks (56 hints / 0 missing), `build/mcptool unit` ok and
-`serve` (45 requests, 23 tool calls, 23 error checks, DB SHA-256 read-only
-invariance, MCP `serverInfo.version` `"0.12.0"`) plus 5 `mcp` CLI refusal
-checks, S11 `skill` checks (5 examples, 31 commands replayed, 4 targets
-verified, 0 failed), S11 `tokens` checks (15 files counted, `docs/TOKENS.md`
-table reproduced), S12 `serve stdio` (22 rows checked across 20 fixtures in
+(all S3 to S7 checks, `build/modeltool` with 0 failed, and R1 static scans),
+8 EVM CLI refusals and refused-build output-preservation checks, 2 EVM
+creation-hex byte pins (0 mismatches), 54 in-process EVM suite checks, 42 EVM
+bad bytecode and hex rows (36 in-process + 6 CLI `verify`), 21 EVM `txn/v1`
+`calldata` and integration checks, 10 Constantinople geth `evm` differential
+checks (skips cleanly if `evm` absent), S10 fail-closed R1 static scans,
+`build/fmttool unit` ok and `fixed` across 35 files (0 skipped, 0 diffs), 16
+`fmt` CLI checks, 48 `check --json` checks (56 hints / 0 missing),
+`build/mcptool unit` ok and `serve` (45 requests, 23 tool calls, 23 error
+checks, DB SHA-256 read-only invariance, MCP `serverInfo.version` `"0.12.0"`)
+plus 5 `mcp` CLI refusal checks, S11 fail-closed R1 static scans, S11 `skill`
+checks (5 examples, 31 commands replayed, 4 targets verified, 0 failed), S11
+`tokens` checks (15 files counted, `docs/TOKENS.md` table reproduced), S12
+fail-closed R1 static scans, S13 shipped-source R1 static scan (`r1 shipped
+scan: 35 files checked, 1 allowed comment`, covering all 75 shipped `src/`
+files), S12 `serve stdio` (22 rows checked across 20 fixtures in
 `test/serve/`, `--db` `/v1/verify-txn` 402 offer and `--log` append; 11 serve
 CLI and config refusals), S12 `build/servetool` (`serve pay: 53 rows checked`
 over AF_UNIX `socketpair` and scripted `NetOps` fake facilitator covering all
@@ -53,11 +58,153 @@ matched, 0 failed`, verifying version `0.12.0` across `src/mcp.c`,
 `server.json` and `docs/openapi.yaml`, price agreement across `openapi.yaml`,
 `docs/serve.example.json` and `funding.json`, `llms.txt` link resolution,
 absence of `.github/FUNDING.yml`, and served-byte equality via `serve_stdio`),
-S12 R1 static scan over `src/serve*.c`, `src/base64.c`, `src/rvexec.c`,
-`gen/assets.c`, `test/servetool.c` and `test/disctool.c`, the dash scan (0
-U+2013 or U+2014 outside `design/DESIGN.md`), review regressions, domain
-regressions (`build/fronttool`) and path regressions (`build/pathtool`), with
-0 failures.
+the dash scan (0 U+2013 or U+2014 outside `design/DESIGN.md`), review
+regressions, domain regressions (`build/fronttool`) and path regressions
+(`build/pathtool`), with 0 failures.
+
+The S13 close slice (`Q-S13-1` to `Q-S13-3` all (a), R1) closes milestones M0
+to M3 with 0 open blockers, leaving `CHECKER_FILES` (16 files) and
+`CHECKER_HASH` unchanged at
+`981bab1a54b2c028d2ce7f2deb60781c5ae6a829199d61c0f7aec844a0a62dc6`. It fixes
+the fail-open S10, S11 and S12 R1 scans in `test/gate.sh` to require exit
+status 1, adds the S13 shipped-source R1 static scan over all 35 remaining
+shipped `src/` files with explicit paths and an exact-text allowance for the
+pinned comment at `src/front/eval.c:1614`, adds the `/v1/replay-apply`
+non-proof disclosure to `README.md` and `llms.txt` (re-embedded into
+`build/assets.c`), documents the 13 excluded host-side harness files and
+placeholder/deferred boundaries, and reconciles all 53 rulings (`Q-S1-1` to
+`Q-S13-3`) across `docs/PLAN.md`, `SPEC.md` (O1 to O29), `README.md`,
+`AGENTS.md`, `PIN`, `docs/host/README.md`, `docs/STATUS.md` and
+`docs/VALIDATION.md`.
+
+## S13 gate count table
+
+Final clean log: `graft-lang-work/s13/S13-gate.log` (`EXIT 0`, 0 `FAIL` lines,
+`gate: 0 failures`, 18 Clang `-Wall -Wextra -Wswitch-enum -Werror` targets,
+39 gate/regression count lines plus 7 status/target/probe lines = 46 output
+lines).
+
+Eighteen Clang targets (`Makefile:150-167`, all 0 warnings):
+1 `langc`, 2 `fronttool`, 3 `pathtool`, 4 `notraptool`, 5 `esmtool`, 6
+`rvtool`, 7 `rvchecktool`, 8 `evmtool`, 9 `storetool`, 10 `modeltool`, 11
+`fmttool`, 12 `mcptool`, 13 `skilltool`, 14 `tokcount`, 15 `servetool`, 16
+`disctool`, 17 `checkerhashtool`, 18 `sqlite-probe`.
+
+| Gate or regression output line | Result in `S13-gate.log` |
+|---|---|
+| `examples` | `34 checked, 0 failed` |
+| `parse refusals` | `16 checked` |
+| `check refusals` | `147 checked` |
+| `kit-only refusals` | `8 checked` |
+| `time hint` | `1 checked` |
+| `evals` | `130 checked` |
+| `builds` | `1 checked` |
+| `ir` | `34 lowered` |
+| `ir refusals` | `7 checked` |
+| `ir lowerings` | `2 lowered` |
+| `notrap modules` | `3 checked` |
+| `notrap bad rows` | `10 checked` |
+| `esm bad rows` | `13 checked` |
+| `spine evals` | `12 checked` |
+| `wasm` | `37 modules valid` |
+| `esm` | `37 modules valid` |
+| `riscv` | `37 modules valid` |
+| `differential` | `3842 cases, 0 mismatches` |
+| `riscv zkcore checks` | `14 checked` |
+| `riscv refusals` | `7 checked` |
+| `riscv bytes` | `2 outputs pinned, 0 mismatches` |
+| `riscv bad rows` | `71 checked` |
+| `riscv check rows` | `28 checked` |
+| `riscv cli rows` | `2 checked` |
+| `sqlite` | `PROBE OK sqlite 3.54.1 user_version 1 tables 6 defs 1 foreign_keys 1` |
+| `store` | `29 checks` (includes `build/modeltool` with `0 failed` and S3/S5/S6/S7-S9 R1 scans) |
+| `evm cli refusals` | `8 checked` |
+| `evm bytes` | `2 outputs pinned, 0 mismatches` |
+| `evm suite` | `54 checked` |
+| `evm bad rows` | `42 checked` |
+| `evm txn checks` | `21 checked` |
+| `evm geth differential` | `10 checked` |
+| `fmt fixed` | `35 files / 0 skipped / 0 diffs` |
+| `fmt cli checks` | `16 checked` |
+| `check --json` | `48 checked (hints: 56 checked / 0 missing)` |
+| `mcp` | `45 requests / 23 tool calls / 23 error checks; cli refusals: 5 checked` |
+| `skill` | `5 examples checked, 31 commands replayed, 4 targets verified, 0 failed` |
+| `tokens` | `15 files counted, table reproduced` |
+| `r1 shipped scan` | `35 files checked, 1 allowed comment` |
+| `serve stdio` | `22 rows checked; cli refusals: 11 checked` |
+| `serve pay` | `53 rows checked` |
+| `discovery` | `5 files checked, 4 served routes matched, 0 failed` |
+| `gate` | `0 failures` |
+| `review regressions` | `passed` |
+| `domain regressions` | `passed` |
+| `path regressions` | `passed` |
+
+## R1 static scans
+
+All R1 static scans live in `test/gate.sh` (`test/review.sh` and `Makefile`
+carry no R1 scan). Scan pattern `P` is:
+
+```
+\b(abort|exit|_Exit|assert|strtod|strtof|getenv|raise)[[:space:]]*\(|\b(float|double)\b
+```
+
+After S13 (`Q-S13-2 (a)`), 7 full-pattern-`P` scan blocks (plus S3 row 4,
+which S6 row 25 supersedes on `src/db/`) cover 80 distinct tracked `.c`/`.h`
+files out of 93 outside `vendor/sqlite/`, including all 75 of 75 shipped
+`src/` files. Every block fails closed on missing files or read errors.
+`vendor/sqlite/` stays outside the scans under `Q-S1-6 (a)` (vendored
+amalgamation `3.54.1`).
+
+| Block | `test/gate.sh` line | Mode | Files scanned | Distinct count |
+|---|---|---|---|---|
+| 1. S6 row 25 (supersedes S3 row 4 at line 671) | 1205 | `P`, require rc 1 | `src/db/` (`db`, `tree`, `store`, `export`, `query`, `txn` `.c`/`.h`, `schema.h`, `checkerhashtool.c`) | 14 |
+| 2. S5 row 17 | 998 | `P`, require rc 1 | `src/model/` (`model`, `http`, `embed`, `apply`, `bind`, `rewrite` `.c`/`.h`) | 12 |
+| 3. S7/S8/S9 row 29 | 1310 | `P`, require rc 1 | `src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c`, `src/base/keccak.c` | 5 |
+| 4. S10 agent CLI | 1636 | `P`, require rc 1 | `src/fmt.c`, `src/check_json.c`, `src/jsonin.c`, `src/mcp.c` | 4 |
+| 5. S11 docs tools | 1870 | `P`, require rc 1 | `test/skilltool.c`, `test/tokcount.c` | 2 |
+| 6. S12 serve and discovery | 2036 | `P`, require rc 1 | `src/serve.c`, `src/serve_cfg.c`, `src/serve_net.c`, `src/base64.c`, `src/rvexec.c`, `gen/assets.c`, `test/servetool.c`, `test/disctool.c` | 8 |
+| 7. S13 shipped `src/` remainder | 2050 | `P`, explicit paths, require rc 0 + empty stderr + exact byte match against pinned comment `src/front/eval.c:1614` | `src/main.c`, `src/base/sha256.c`, `src/front/lower.{c,h}`, `src/front/{base,lexer,parser,front,eval,check}.c`, 7 `src/front/*.h`, and 18 other `src/` headers (`assets.h`, `base/keccak.h`, `base/sha256.h`, `base64.h`, `check_json.h`, `esm.h`, `evm.h`, `fmt.h`, `ir.h`, `jsonin.h`, `mcp.h`, `riscv.h`, `rvexec.h`, `serve.h`, `serve_cfg.h`, `serve_net.h`, `target.h`, `wasmop.h`) | 35 |
+
+Stated exclusions (`Q-S13-3 (a)`): 13 host-side harness files are not shipped
+in `build/langc` and stay outside the R1 scans:
+
+| File(s) | Role | Pattern `P` hits |
+|---|---|---|
+| `gen/embed.c` | Build-time generator (`tcc -run`) | 0 |
+| `probe/sqlite-probe.c` | S1 SQLite probe (`make probe-sqlite`) | 0 |
+| `test/esmtool.c`, `test/evmtool.c`, `test/fmttool.c`, `test/fronttool.c`, `test/notraptool.c`, `test/pathtool.c`, `test/rvtool.c`, `test/storetool.c` | S2 to S10 test harnesses (8 files) | 0 |
+| `test/rvchecktool.c` | S8 RISC-V test harness | 1 real call: `getenv("GRAFT_RV_TEST_DIR")` at line 739 |
+| `test/mcptool.c` | S10 MCP test harness | 1 false hit: string literal `"double-zero"` at line 99 |
+| `test/modeltool.c` | S5 to S7 model test harness | 1 false hit: comment `float underflow` at line 564 |
+
+## S13 audit summary
+
+- `CHECKER_FILES` and `CHECKER_HASH`: all 16 `CHECKER_FILES` members
+  (`domain/domain.lang`, `src/db/tree.{c,h}`, `src/front/{ast,base,check,core,front,lexer,parser}.h`,
+  `src/front/{base,check,eval,front,lexer,parser}.c`) are tracked, untouched
+  since S6 (`012fd9c`), and agree across `Makefile`, `src/db/checkerhashtool.c`,
+  `test/gate.sh` and `AGENTS.md`. `CHECKER_HASH` stays
+  `981bab1a54b2c028d2ce7f2deb60781c5ae6a829199d61c0f7aec844a0a62dc6`.
+- Dash scan: 0 U+2013 (en dash) or U+2014 (em dash) characters in tracked
+  files outside `design/DESIGN.md`; `design/DESIGN.md` is untouched.
+- Tree hygiene: `git diff --check` clean (0 whitespace issues); 0 tracked
+  `build/` artifacts; no `.github/` directory or `.github/FUNDING.yml`; no
+  orphaned tools (`make check` builds and runs all 16 tool binaries plus
+  `build/probe/sqlite-probe` and `build/checkerhashtool`; `probe/guard.py` is
+  the documented S1 probe guard); all fixtures (`test/check` 147,
+  `test/esm/bad` 13, `test/notrap/bad` 10, `test/parse` 15 + generated
+  `deep.lang`, `test/serve/` 20, `examples/` 34, `examples/skill/` 5,
+  `test/baseline/` 10) match their expected tables.
+- Version and rulings: release version `"0.12.0"` is consistent across all
+  manifests and MCP `serverInfo`; all 53 rulings (`Q-S1-1` to `Q-S13-3`) appear
+  in `docs/PLAN.md` sections 1 and 11 (`rg -c RULED docs/PLAN.md` = 53) and
+  `SPEC.md` O1 to O29 are closed with 0 open blockers; deferred post-v1 items
+  (placeholder payment addresses and absent facilitator, optional manual live
+  Ollama smoke test, non-proof `/v1/replay-apply` disclosure, future IR
+  bitwise/array support for in-guest SHA-256, and higher cubes for multi-site
+  coherent rewrites) are stated consistently across docs.
+
+## Historical slice summaries
 
 The S12 slice (`Q-S12-1` to `Q-S12-4` all (a), A1, R1) adds the native
 HTTP/1.1 + x402 v2 server and machine-readable discovery and funding manifests
@@ -157,7 +304,7 @@ integer-only JSON parsing, and full model-free re-derive atomic application
 (`txn_apply_run`), wires `langc [--kit] rewrite ... --txn OUT` and `langc
 [--kit] apply-txn DB TXN` in `src/main.c` and `src/model/rewrite.{c,h}`
 (keeping `CHECKER_FILES` unchanged), adds 34 C checks in `test/modeltool.c`
-(143 total checks, 0 failed), and extends `test/gate.sh` with `--wasm` parity,
+(0 failed), and extends `test/gate.sh` with `--wasm` parity,
 13 ESM bad rows, 36-module 3-way differential testing and store rows 26 to 29.
 
 The S6 slice (`012fd9c`, `Q-S6-1` to `Q-S6-4` all (a), defaults D1 to D3, M4, M5) adds

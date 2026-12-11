@@ -1,21 +1,35 @@
 # graft-lang status
 
-This build completes slice S12 (M3 discovery and x402 v2 payment manifests:
-`langc [--kit] [--db DB] serve (--stdio | --port N) --config FILE [--log FILE]`
-in `src/serve*.{c,h}`, `src/base64.{c,h}`, `src/assets.h`, `gen/assets.c`, and
-`src/rvexec.{c,h}`; `TxnApplyRequest.dry_run`; 4 free embedded GET routes and
-3 paid POST verification routes; `server.json`, `docs/openapi.yaml`,
-`docs/SERVE.md`, `docs/serve.example.json`, `llms.txt`,
-`.well-known/ai-donate.json`, and `funding.json` with no repo
-`.github/FUNDING.yml`; version `0.12.0` aligned across manifests and MCP
-`serverInfo`; `test/servetool.c`, `test/disctool.c`, and 20 `--stdio` fixtures
-in `test/serve/`, keeping `CHECKER_FILES` and `CHECKER_HASH` untouched) on top
-of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
-`eabca38`, S4 `93678b2`, S5 `9b76190`, S6 `012fd9c`), milestone M2 (S7
-`479819a`, S8 `cba72f3`, S9 `617497b`), and M3 slices S10 (`8345e39`) and S11
-(`4e0fb59`). Slice S13 (close and full gate audit) comes next.
+This build completes slice S13 (M3 close and full gate audit: `Q-S13-1` to
+`Q-S13-3` all (a), fail-closed S10/S11/S12 R1 static scans, new S13 R1 static
+scan over all 35 remaining shipped `src/` files covering all 75 shipped `src/`
+files with one pinned comment allowance at `src/front/eval.c:1614`, full doc
+and manifest audit reconciliation, keeping `CHECKER_FILES` and `CHECKER_HASH`
+untouched) on top of milestone M0 (S0 seed `4dba639`, S1 `6613505`, S2
+`fb52e86`), milestone M1 (S3 `eabca38`, S4 `93678b2`, S5 `9b76190`, S6
+`012fd9c`), milestone M2 (S7 `479819a`, S8 `cba72f3`, S9 `617497b`), and
+milestone M3 slices S10 (`8345e39`), S11 (`4e0fb59`) and S12 (`1f6ac98`).
+Slice S13 closes the M0 to M3 plan: slices S0 to S13 are complete, with 0 open
+blockers.
 
 ## Implemented
+
+- M3 close and full gate audit (`Q-S13-1` to `Q-S13-3` all (a), R1):
+  `test/gate.sh` changes the S10, S11 and S12 R1 static scans to require exit
+  status 1 (fixing fail-open on exit status 2) and adds the S13 shipped-source
+  R1 static scan over all 35 previously unscanned shipped `src/` files
+  (`src/main.c`, `src/base/sha256.c`, `src/front/lower.{c,h}`, the front end,
+  and all 25 remaining `src/` headers) with explicit paths and a gate-side
+  exact-text allowance for the pinned comment at `src/front/eval.c:1614`
+  (`r1 shipped scan: 35 files checked, 1 allowed comment`), bringing R1 scan
+  coverage to all 75 shipped `src/` files (80 of 93 tracked `.c`/`.h` files
+  outside `vendor/sqlite/`; the 13 pre-S11 host-side harness files stay
+  excluded and are documented in `docs/VALIDATION.md` under `Q-S13-3 (a)`);
+  `CHECKER_FILES` (16 files) and `CHECKER_HASH` stay unchanged; `docs/PLAN.md`,
+  `SPEC.md`, `README.md`, `llms.txt`, `AGENTS.md`, `PIN`, `docs/host/README.md`,
+  `docs/STATUS.md` and `docs/VALIDATION.md` are reconciled to the closed M0 to
+  M3 plan (53 rulings `Q-S1-1` to `Q-S13-3`, SPEC O1 to O29 closed, 0 open
+  blockers).
 
 - M3 discovery and x402 v2 payment manifests (`A1`, `Q-S1-9 (a)`, `Q-S12-1` to
   `Q-S12-4` all (a), R1): `src/db/txn.{h,c}` adds `TxnApplyRequest.dry_run`
@@ -50,8 +64,10 @@ of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
   and `--log` append), 11 serve CLI/config refusals, 53 `build/servetool`
   rows (AF_UNIX `socketpair`, NetOps fake facilitator, all 3 paid routes,
   refusals, timeouts, limits and `--log`), `build/disctool` (5 manifests, 4
-  served routes matched, 0 failed), and S12 R1 static scans over all new C
-  sources and tools.
+  served routes matched, 0 failed), and S12 R1 static scans over the new `.c`
+  sources and tools (`src/serve*.c`, `src/base64.c`, `src/rvexec.c`,
+  `gen/assets.c`, `test/servetool.c`, `test/disctool.c`; headers are covered
+  by the S13 shipped-source scan).
 
 - M3 docs and offline token comparison (`A1`, `Q-S11-1` to `Q-S11-4` all (a),
   R1): `SKILL.md` follows the Agent Skills standard (`name: graft-lang` and
@@ -64,7 +80,8 @@ of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
   `test/skilltool.c` (`build/skilltool`) verifies front matter, sections,
   balanced code fences, absence of U+2013/U+2014 dashes, and byte-exact block
   equality with `examples/skill/g1..g5.lang`; `AGENTS.md` and `README.md` are
-  upgraded from S0 drafts to final M3 versions covering all 14 CLI verbs, 7
+  upgraded from S0 drafts to M3 versions covering the 14 S11 CLI verbs (before
+  S12 added `serve`, making 15 CLI verbs total), 7
   MCP tools, concrete decision table against Python and Rust, and funding
   pointer (`Q-S1-9 (a)`); `test/tokcount.c` (`build/tokcount`) computes exact
   bytes, lexical tokens, `ceil(bytes / 4)`, and half-up percent ratios across
@@ -180,7 +197,7 @@ of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
   any fault; `src/model/rewrite.{h,c}` wires dry-run `--txn` emission; zero
   `abort`/`exit`/`_Exit`/`assert`/`float`/`double` in `src/db/`, `src/model/`,
   `src/wasm.c` and `src/esm.c`; `CHECKER_FILES` untouched; gated by
-  `build/modeltool` (143 checks, 0 failed), 36 Wasm + 36 ESM modules across
+  `build/modeltool` (0 failed), 36 Wasm + 36 ESM modules across
   2332 three-way differential cases (0 mismatches, 0 traps, 0 throws), and 29
   store checks.
 
@@ -294,10 +311,12 @@ of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
   with static bound (`Q-S1-5 (a)`), exercised in `examples/codebase.lang`,
   `examples/laws.lang`, `test/check/codebase-path-end.lang`,
   `test/check/hits-bound.lang` and `test/ir/spine.lang`.
-- S1 to S10 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
+- S1 to S13 rulings `Q-S1-1` to `Q-S1-11`, `Q-S2-1` to `Q-S2-6`, `Q-S3-1`,
   `Q-S3-2`, `Q-S4-1`, `Q-S4-2`, `Q-S5-1`, `Q-S6-1` to `Q-S6-4` (with
   defaults D1 to D3), `Q-S7-1` to `Q-S7-4`, `Q-S8-1` to `Q-S8-4`, `Q-S9-1`
-  to `Q-S9-4` and `Q-S10-1` to `Q-S10-4` recorded in `docs/PLAN.md` and
+  to `Q-S9-4`, `Q-S10-1` to `Q-S10-4`, `Q-S11-1` to `Q-S11-4`, `Q-S12-1`
+  to `Q-S12-4` and `Q-S13-1` to `Q-S13-3` (53 rulings, 0 open) recorded in
+  `docs/PLAN.md` and
   `SPEC.md`; Hugging Face model card licenses checked via WebFetch
   (`CodeRankEmbed` `mit`, `FastApply-1.5B-v1.0` `apache-2.0`) and exact prompt
   templates pinned in `models/`.
@@ -308,37 +327,52 @@ of milestone M0 (seed `4dba639`, S1 `6613505`, S2 `fb52e86`), milestone M1 (S3
 - Host capability probe (`probe/CAPABILITY.md`) run under `probe/guard.py`
   (`4096 MB`, `120 s`).
 - Gate (`make check`): TinyCC build, Clang `-Wall -Wextra -Wswitch-enum
-  -Werror` check across 14 targets, 34 examples, 16 parse refusals, 147
-  check refusals, 8 kit-only refusals, 130 evals, 34 IR lowerings, 7 IR
-  refusals, 2 golden IR lowerings, 3 notrap module checks, 10 notrap bad
-  rows, 13 ESM bad rows, 12 spine evals, 37 validated and `notraptool`-clean
-  Wasm modules (with explicit `--wasm` byte-identical to `-o`), 37
-  `esmtool`-clean and no-`throw` ESM modules, 37 `rvtool --check` valid RISC-V
-  ELF64 modules, 3842 four-way differential cases (`eval` == Wasm == ESM ==
-  RISC-V) with 0 mismatches, 0 traps and 0 throws, 14 `zkcore` spot checks, 7
-  `--riscv` IR refusal checks, 2 ELF64 byte pins, 71 RISC-V bad rows, 28 + 2
-  `rvchecktool` rows, SQLite probe, 29 store checks (including 143
-  `build/modeltool` checks and R1 scans over `src/wasm.c`, `src/esm.c`,
-  `src/riscv.c`, `src/evm.c`, `src/base/keccak.c`, `src/fmt.c`,
-  `src/check_json.c`, `src/jsonin.c` and `src/mcp.c`), 8 EVM CLI refusals, 2
-  EVM byte pins, 54 EVM suite checks, 42 EVM bad rows, 21 EVM `txn/v1` checks,
-  10 optional Constantinople geth `evm` differential checks, `build/fmttool
-  unit` and `fixed` (35 files / 0 skipped / 0 diffs), 16 `fmt` CLI checks, 48
+  -Werror` check across 18 targets, 34 examples, 16 parse refusals, 147
+  check refusals, 8 kit-only refusals, 1 time hint, 130 evals, 1 build check,
+  34 IR lowerings, 7 IR refusals, 2 golden IR lowerings, 3 notrap module
+  checks, 10 notrap bad rows, 13 ESM bad rows, 12 spine evals, 37 validated
+  and `notraptool`-clean Wasm modules (with explicit `--wasm` byte-identical
+  to `-o`), 37 `esmtool`-clean and no-`throw` ESM modules, 37 `rvtool --check`
+  valid RISC-V ELF64 modules, 3842 four-way differential cases (`eval` == Wasm
+  == ESM == RISC-V) with 0 mismatches, 0 traps and 0 throws, 14 `zkcore` spot
+  checks, 7 `--riscv` IR refusal checks, 2 ELF64 byte pins, 71 RISC-V bad
+  rows, 28 + 2 `rvchecktool` rows, SQLite probe, 29 store checks (including
+  `build/modeltool` with 0 failed and R1 scans over `src/db/`, `src/model/`,
+  `src/wasm.c`, `src/esm.c`, `src/riscv.c`, `src/evm.c` and
+  `src/base/keccak.c`), 8 EVM CLI refusals, 2 EVM byte pins, 54 EVM suite
+  checks, 42 EVM bad rows, 21 EVM `txn/v1` checks, 10 optional Constantinople
+  geth `evm` differential checks, S10 fail-closed R1 scans (`src/fmt.c`,
+  `src/check_json.c`, `src/jsonin.c`, `src/mcp.c`), `build/fmttool unit` and
+  `fixed` (35 files / 0 skipped / 0 diffs), 16 `fmt` CLI checks, 48
   `check --json` checks (56 hints / 0 missing), `build/mcptool unit` and
   `serve` (45 requests / 23 tool calls / 23 error checks; DB read-only shasum
-  invariant) plus 5 `mcp` CLI refusals, dash scan, review regressions,
-  `build/fronttool` and `build/pathtool`.
+  invariant) plus 5 `mcp` CLI refusals, S11 fail-closed R1 scans
+  (`test/skilltool.c`, `test/tokcount.c`), `skill` (5 examples, 31 commands
+  replayed, 4 targets verified, 0 failed) and `tokens` (15 files counted,
+  table reproduced), S12 fail-closed R1 scans (`src/serve*.c`, `src/base64.c`,
+  `src/rvexec.c`, `gen/assets.c`, `test/servetool.c`, `test/disctool.c`), S13
+  shipped-source R1 scan (`r1 shipped scan: 35 files checked, 1 allowed
+  comment`, covering all 75 shipped `src/` files), S12 `serve stdio` (22 rows;
+  11 CLI refusals), `serve pay` (53 rows) and `discovery` (5 files, 4 served
+  routes matched, 0 failed), dash scan, review regressions, domain regressions
+  (`build/fronttool`) and path regressions (`build/pathtool`), with 0 failures.
 
 S4 review also covers zero-limit rewrites, preservation of unselected
 entries and duplicate multiplicity. Exact `realBits` and `vecBits` literal
 syntax preserves large scores and nonuniform vectors during export and
 re-import, including normalized proof types.
 
-## Remaining work (M3)
+## Remaining work
 
-1. M3 (S11 to S13): docs and token comparison (`SKILL.md`, final `AGENTS.md`,
-   final `README.md` when-to table, `docs/TOKENS.md`), discovery and x402
-   payment manifests, and final audit.
+None. S13 closes the M0 to M3 plan (`docs/PLAN.md` section 10) with 0 open
+blockers. Deferred post-v1 items (ruled, not open): placeholder x402 prices,
+payee and asset addresses, entity, contact and absent facilitator URL in
+`docs/serve.example.json`, `.well-known/ai-donate.json` and `funding.json`
+stay Base Sepolia placeholders until the USER gives the values (`Q-S1-9 (a)`,
+`Q-S12-3 (a)`); the full SHA-256 and 768-vector zkVM guest waits for IR
+bitwise operations and indexed arrays (`Q-S8-4 (a)`); higher cubes for
+multi-site coherent rewrites are deferred post-v1 (`Q-S13-1 (a)`); the live
+Ollama smoke test stays optional and manual (`Q-S5-1 (a)`).
 
 ## Known limits
 
@@ -349,14 +383,31 @@ re-import, including normalized proof types.
   `test/ir/lazy.lang`, `test/ir/zkloop.lang`) or when lowering S4
   `Real`/`Vec` base-signature ops (`test/ir/base-sim.lang`), single-file
   source input with no `import`, 1 MiB source file cap and 1 GiB arena cap.
-- Real SHA-256 and 768-vector zkVM guest lowering is deferred past S8
+- Real SHA-256 and 768-vector zkVM guest lowering is deferred post-v1
   (`Q-S8-4 (a)`): the first-order IR has no bitwise/shift operations or
   run-time indexed arrays yet, so S8 validates the Nat-word rewrite core in
   `examples/zkcore.lang`.
+- Higher cubes for multi-site coherent rewrites are deferred post-v1
+  (`Q-S13-1 (a)`).
 - Local Ollama CodeRankEmbed context is 2048 tokens (card 8192); embed inputs
   are capped at 2046 bytes on a UTF-8 boundary (`Q-S5-1 (a)`). Live Ollama
   smoke tests are optional and manual; `make check` runs deterministic
   fault-injected shims only.
+- Payment and funding values are placeholders (`Q-S1-9 (a)`, `Q-S12-3 (a)`):
+  `payTo` `0x000000000000000000000000000000000000dEaD` (`docs/serve.example.json`,
+  `.well-known/ai-donate.json`, `docs/SERVE.md`), Base Sepolia USDC `asset`
+  `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (`docs/serve.example.json`,
+  `.well-known/ai-donate.json`, `docs/SERVE.md`), `network` `eip155:84532`
+  (`docs/serve.example.json`, `.well-known/ai-donate.json`), entity `"Example
+  Entity (placeholder, not a real recipient)"` and contact
+  `https://example.invalid/contact` (`.well-known/ai-donate.json`,
+  `funding.json`, `docs/SERVE.md`), channel address `https://example.invalid`
+  (`funding.json`), prices `20000` / `10000` / `50000`
+  (`docs/serve.example.json`), and no `facilitatorUrl` key in
+  `docs/serve.example.json` so paid routes fail closed. Live addresses, entity
+  details and a facilitator are post-v1.
+- `/v1/replay-apply` is a deterministic SP1 RV64IM re-execution check in
+  `src/rvexec.c`, not a cryptographic proof.
 
 ## Internal boundaries
 
@@ -439,3 +490,15 @@ checks (including `add` DB hash invariance), 48 `check --json` checks
 (including 56-code hint completeness), `build/mcptool unit` and `serve` (45
 requests, 23 tool calls, 23 error checks, DB SHA-256 read-only invariance)
 and 5 `mcp` CLI refusal checks.
+
+The serve and discovery layer (`src/serve.{h,c}`, `src/serve_cfg.{h,c}`,
+`src/serve_net.{h,c}`, `src/base64.{h,c}`, `src/rvexec.{h,c}`, `src/assets.h`,
+`gen/assets.c`, `test/servetool.c`, `test/disctool.c`, `test/serve/`) and the
+agent docs tools (`test/skilltool.c`, `test/tokcount.c`, `examples/skill/`,
+`test/baseline/`) stay outside `CHECKER_FILES`. `test/gate.sh` verifies 22
+`--stdio` rows and 11 serve CLI refusals, 53 `build/servetool` rows,
+`build/disctool` (5 files, 4 served routes), `build/skilltool` (5 examples, 31
+commands, 4 targets), `build/tokcount` (15 files, table reproduced), and the
+S13 R1 static scan over all 35 remaining shipped `src/` files (`r1 shipped
+scan: 35 files checked, 1 allowed comment`, covering all 75 shipped `src/`
+files).

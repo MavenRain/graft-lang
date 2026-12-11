@@ -13,7 +13,7 @@ Agents can use the compiler through the `langc mcp` server, or through the paid 
 ## Tools
 
 - [Check output](docs/CHECK-JSON.md): the JSON output of `langc check --json`, also used by the MCP `check` tool and by the paid route `/v1/check-laws`
-- [HTTP server](docs/SERVE.md): the `langc serve` HTTP and x402 v2 server and its paid routes `/v1/verify-txn`, `/v1/check-laws` and `/v1/replay-apply`
+- [HTTP server](docs/SERVE.md): the `langc serve` HTTP and x402 v2 server and its paid routes `/v1/verify-txn`, `/v1/check-laws` and `/v1/replay-apply` (`/v1/replay-apply` is a deterministic re-execution check, not a cryptographic proof)
 - [HTTP API](docs/openapi.yaml): the OpenAPI 3.1.0 description of `langc serve`
 
 ## Optional

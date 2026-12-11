@@ -3,10 +3,9 @@
 This file holds the rulings, the reading of the no-runtime-error rule on the
 tcc-wasm kit, the codebase database, the type formers, the models, readings
 M1 to M7, the base signature, the targets, the agent surface, the slices and
-the open questions. `design/DESIGN.md` is the source of the first rulings of
-section 1. The S1 rulings come from the USER dialog on 2026-12-08. Each row
-or section marked "draft" is a hypothesis until the ruling that its open
-question in section 11 names.
+the questions. `design/DESIGN.md` is the source of the first rulings of
+section 1. The S1 rulings come from the USER dialog on 2026-12-08. Every
+section is ruled: S13 closed the plan, and section 11 has no open question.
 
 ## 1. Rulings
 
@@ -103,6 +102,10 @@ The USER ruled these on 2026-12-09 (S3 STEP 1, one dialog).
   `id`, `repointed`, `new_hashes`, `root_hash` and `counts`. Each open sets
   `PRAGMA foreign_keys = ON` and a `1000 ms` busy timeout, and checks
   `PRAGMA user_version = 1`.
+### The S4 rulings
+
+The USER ruled these on 2026-12-09.
+
 - Q-S4-1 (a). `Real` is the exact signed 64-bit integer score type (M3).
   `sim` is the exact `i64` dot product of two `Vec` values, with the bound
   `768 * 2^30` and no float. `Vec` is 768 signed 16-bit fixed-point
@@ -117,6 +120,10 @@ The USER ruled these on 2026-12-09 (S3 STEP 1, one dialog).
   `realIsSet`: finite data with decidable equality). `embed`, `mu` and
   `top_k` are folds over `Code` into those sets. The M1 stored-vector key
   is an assoc-normal-form hash, so the `codeAssoc` case is `refl`.
+### The S5 rulings
+
+The USER ruled this on 2026-12-09.
+
 - Q-S5-1 (a). Each prompt template is a pinned file in the repository
   (`models/coderankembed.prompt` and `models/fastapply.prompt`).
   `model_hash` is a domain-tagged SHA-256 over the model id and the
@@ -417,6 +424,31 @@ and ruled Q-S12-1 to Q-S12-4 on 2026-12-10 (S12 STEP 1, one dialog).
   under `test/serve/` and an S12 R1 static scan block in `test/gate.sh`; keep
   `CHECKER_FILES` and `CHECKER_HASH` untouched.
 
+### The S13 rulings
+
+The USER accepted S12 commit `1f6ac98` (tree `68e0e4c9`) as the S13 baseline
+and ruled Q-S13-1 to Q-S13-3 on 2026-12-10 (S13 STEP 1, one dialog).
+
+- Q-S13-1 (a). Domain cell reading in section 4. Restate the section 4 domain
+  cell reading as built (ruled by `Q-S4-2 (a)`, `Q-S6-2 (a)`, `Q-S6-3 (a)`)
+  and record higher cubes for multi-site coherent rewrites as a deferred
+  post-v1 item in section 4 and `docs/STATUS.md` Known limits. The plan
+  closes in S13.
+- Q-S13-2 (a). R1 static scan completeness and fail-open fix. Add an S13 R1
+  static scan block in `test/gate.sh` over all 35 previously unscanned
+  shipped `src/` files (`src/main.c`, `src/base/sha256.c`,
+  `src/front/lower.{c,h}`, the front end, and all remaining `src/` headers)
+  using explicit paths (no glob) with a gate-side exact-text allowance for
+  the pinned comment at `src/front/eval.c:1614`, so all 75 shipped `src/`
+  files are scanned. Change the S10, S11 and S12 `if rg` scan blocks to
+  require exit status 1. No `CHECKER_FILES` member is edited;
+  `CHECKER_HASH` stays unchanged.
+- Q-S13-3 (a). Host-side harness scan exclusions. Leave the 11 pre-S11 test
+  tools, `gen/embed.c` and `probe/sqlite-probe.c` unscanned (no code edit).
+  `docs/VALIDATION.md` states that these 13 host-side harness files are
+  outside the R1 scans and names the `test/rvchecktool.c:739`
+  `getenv("GRAFT_RV_TEST_DIR")` call.
+
 ## 2. The reading of R1 on the tcc-wasm kit (ruled)
 
 Ruled in S2 (Q-S2-1 (a), Q-S2-2 (a) and Q-S2-5 (a), section 1). The `tcc-wasm` seed
@@ -430,17 +462,17 @@ An opcode scan of the Wasm code section gates each built module.
 | T-2 | Lazy trap flags on values, heap blocks and proofs | `src/ir.h`, `src/front/lower.c`, `test/ir/proof-trap.lang` | Delete the trap flag lane once no operation can set a trap flag. |
 | T-3 | Entry strict trap `IR_STMT_TRAP` (`unreachable`, `0x00`) | `src/ir.h`, `src/front/lower.c`, `src/wasm.c` | Delete `IR_STMT_TRAP` and all `unreachable` emission. |
 | T-4 | Heap OOM in `part_alloc` (`memory.grow`, `0x40`, then `unreachable`) | `src/wasm.c` (`WASM_MAX_PAGES = 16384`) | Prove a static heap bound in the checker; allocate a fixed memory size and drop `memory.grow`. |
-| T-5 | Entry `Flag` argument decode (`flag_guard` -> `unreachable`) | `src/wasm.c` (`i64.gt_u 1`) | Use a total ABI decode (canonical mask or typed sum) with no `unreachable`. |
+| T-5 | Entry `Flag` argument decode (`flag_guard` -> `unreachable`) | `src/wasm.c` (`i64.gt_u 1`) | Use a total ABI decode (canonical mask or typed sum) with no `unreachable`. Ruled by `Q-S2-1 (a)` (total decode returning `Refused`, O12). Source comments citing `Q-S2-9 (b)` and `Q-S2-11` (`src/front/check.c:4436`, `src/wasm.c:11`, `src/wasm.c:276`, `test/gate.sh:431`) are upstream S2 ids carried over verbatim by the `Q-S2-6 (a)` port from `notary-lang` (`1bcab14`). |
 | T-6 | `IR_STMT_SWITCH` / `br_table` (`0x0E`) out-of-range `unreachable` | `src/wasm.c` | Tags are exhaustive by typing; route the default label to a valid arm and drop `unreachable`. |
 | T-7 | Trailing filler `unreachable` in `part_entry` | `src/wasm.c` | Emit structured total returns on every path; drop the filler `unreachable`. |
 | T-8 | Guarded `i64.div_u` (`0x80`) in `IR_OP_MUL_CARRY` | `src/wasm.c` | Drop `IR_OP_MUL_CARRY`; keep guarded `i64.div_u` (`0x80`) and `i64.rem_u` (`0x82`) behind `divisor()` (mapping 0 to 1) for `mulFits`, `natDiv` and `natMod`, and check every emitted `div_u` or `rem_u` with `build/notraptool` (Q-S2-5 (a)). |
 | T-9 | Call stack depth and memory load/store bounds | `src/wasm.c` (`WASM_DEPTH_MAX = 2000`; no `call_indirect`) | Keep direct leaf calls only; prove every offset inside the static heap size. |
 | T-10 | Evaluator `trap` result (`CORE_TRAP`, `VAL_TRAP`, `EVAL_OVERFLOW`) | `src/front/core.h`, `src/front/eval.c`, `src/front/check.c` | Delete `VAL_TRAP` and `CORE_TRAP`; every checked term reduces to a value. Structural recursion with a static step bound makes each limit a compiler diagnostic (Q-S2-2 (a)). |
 
-R1 also applies to each new target and each new base operation (draft; the
-slice that adds the target or the operation rules its row):
+R1 also applies to each new target and each new base operation (ruled; the
+slice that added the target or the operation ruled its row: E-1 `Q-S7-1`/`Q-S7-2`, E-2 `Q-S7-3`/`Q-S7-4`, E-3 `Q-S3-2`, E-4 `Q-S5-1`, E-5 `Q-S4-1`, E-6 `Q-S8-2`/`Q-S8-3`, E-7 `Q-S9-1` to `Q-S9-4`, E-8 `Q-S1-5`/`Q-S2-2`):
 
-| # | Runtime error class | Removal (draft) |
+| # | Runtime error class | Removal (ruled) |
 |---|---|---|
 | E-1 | A thrown exception in the JS ES module | Emit `BigInt` words with no `throw` and no unguarded `JSON.parse`. A scan for `throw` is a gate row. |
 | E-2 | A malformed or partial JSON transaction | Validate the document with a total parser; apply in one database transaction or roll back with a typed fault. |
@@ -518,10 +550,13 @@ carries over without change, and `Path` replaces `Eq`:
   `transport` and `cong` stay as definitions over `Path`.
 - `List` and `Nat` come from R2 (cell monads), not from the R3 base
   signature.
-- Domain cell reading (draft): `Code` is a quotient cell monad whose path
-  constructors witness registered refactoring equivalences (M1, L5);
-  `Codebase` carries cubical structure so rewrites are paths and multi-site
-  coherent rewrites are higher cubes.
+- Domain cell reading (ruled in S4, S6 and S13, `Q-S4-2 (a)`, `Q-S6-2 (a)`,
+  `Q-S6-3 (a)`, `Q-S13-1 (a)`): `Code` is a HIT cell with the registered
+  refactoring equivalence `codeAssoc` and the set squash `codeSquash` (M1,
+  L5); user equivalences are `Path Code`, `Equiv` or `ua`/`Glue` terms stored
+  as `kind = 'equiv'`; a sequence of rewrites is a `compPath` composite
+  checked through the `txlog` chain. Higher cubes for multi-site coherent
+  rewrites are deferred post-v1 (`Q-S13-1 (a)`).
 
 ## 5. The models (R4)
 
@@ -624,7 +659,7 @@ from this table. `Name` is dropped from guest base types under `Q-S4-1 (a)`.
 | Cubical composition | `hcomp`, `transp`, `Glue` (S2); `apply`, `applyFill`, `compPath`, `compPathAssoc` (S4) | S2 provides `hcomp`, `transp`, `Glue` (`glue`, `unglue`), internal `hfill`, `symm`, `trans`, `transport`; S4 adds `apply` (checked candidate + deterministic splice fallback, boundary observers `codeOn`/`codeOff`, M2), `applyFill` (`hcomp` filler) and `compPath`/`compPathAssoc` |
 | Transaction | `rewrite` | Pure model-free rewrite step in S4; atomic codebase transaction with models in S5/S6 (M4, M5) |
 
-Laws (draft, checked in S6):
+Laws (ruled in S6, `Q-S6-1` to `Q-S6-3` all (a); discharged by `examples/laws-s6.lang` and `checks.kind = 'law'` rows):
 
 - L1: path preservation of `embed` (equivalent `Code` terms share one stored
   vector via the canonical normal form).
@@ -674,7 +709,7 @@ Slice S10 implements the first three M3 agent CLI deliverables (`Q-S10-1` to
 | `funding.json`, `llms.txt`, `.well-known/ai-donate.json` (account-wide `FUNDING.yml`) | repo root and `.well-known/` (S12 `Q-S12-3 (a)`; no repo `.github/FUNDING.yml` because `MavenRain/.github/FUNDING.yml` covers it) |
 | AgentFund milestones, human channels | USER accounts; `funding.json` links GitHub Sponsors and placeholder x402 channel |
 
-## 10. Slices (draft)
+## 10. Slices (closed)
 
 | Slice | Deliverable | Gate row |
 |---|---|---|
@@ -690,13 +725,13 @@ Slice S10 implements the first three M3 agent CLI deliverables (`Q-S10-1` to
 | S9 | EVM bytecode (`--evm`) anchoring root hashes and name repoints | EVM anchor test suite passes |
 | S10 | `langc fmt`, `langc check --json`, `langc mcp` | `fmt` fixed point; JSON schema checks; MCP calls answer |
 | S11 | `SKILL.md`, final `AGENTS.md`, final `README.md` when-to table, `docs/TOKENS.md` (comparison with Python and Rust) | Skill examples check; token table is reproducible |
-| S12 | Discovery and payment (`server.json`, `docs/openapi.yaml`, price in 402 response, `FUNDING.yml`, `funding.json`, `llms.txt`, `.well-known/ai-donate.json`) | 402 response carries the price; manifests validate |
+| S12 | Discovery and payment (`server.json`, `docs/openapi.yaml`, price in 402 response, account-wide `FUNDING.yml` with no repo `.github/FUNDING.yml` (`Q-S12-3 (a)`), `funding.json`, `llms.txt`, `.well-known/ai-donate.json`) | 402 response carries the price; manifests validate |
 | S13 | Close (`docs/STATUS.md`, `docs/VALIDATION.md`, full gate audit) | Full `make check` rc 0, 0 failures, 0 open blockers |
 
 ## 11. Questions
 
-Each question has a recommended answer `(a)`. Each S1 question is ruled,
-and section 1 has the ruling.
+Each question has a recommended answer `(a)`. All 53 questions (`Q-S1-1`
+to `Q-S13-3`) are ruled, and section 1 has each ruling.
 
 - Q-S1-1. RULED 2026-12-08 (USER): (a).
   Scope of `Code`, `Meaning` and `mu` (FOR USER ATTENTION). Is
@@ -758,9 +793,8 @@ and section 1 has the ruling.
 
 ### Questions for later slices
 
-S1 had no question for these drafts. Each question is open until the slice
-in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
-(section 1).
+S1 had no question for these items. The slice in each name ruled it: S2 to
+S13 ruled Q-S2-1 to Q-S13-3 (section 1). No question is open.
 
 - Q-S2-1. RULED 2026-12-09 (USER): (a).
   (section 2, T-1). Arithmetic with no overflow trap. (a) A `Nat`
@@ -832,21 +866,21 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   the repository, and the USER confirms the text against the card. (b) The
   USER supplies the raw card files.
 - Q-S6-1. RULED 2026-12-10 (USER): (a).
-  (section 8, laws L1 to L5 form). Builtins (`apply`, `codeOn`, `codeOff`,
+  (section 7, laws L1 to L5 form). Builtins (`apply`, `codeOn`, `codeOff`,
   `rewriteEntries`, `top_k`) stay stuck on open arguments. (a) Discharge L1 to
   L5 with a closed suite (`examples/laws-s6.lang`), keep existing for-all
   terms, and write `checks.kind = 'law'` rows on each `rewrite` transaction
   with no new kernel proof rule. (b) Add new kernel proof rules for open
   builtin reductions.
 - Q-S6-2. RULED 2026-12-10 (USER): (a).
-  (section 8, law L5 user equivalences). How to classify `defs.kind = 'equiv'`
+  (section 7, law L5 user equivalences). How to classify `defs.kind = 'equiv'`
   and handle unproved equivalences. (a) Classify by checked type shape
   (`Path Code a b`, `Equiv A B`, or `ua` / `Glue` path between types),
   round-trip through `export` then `add`, refuse unproved equivalences with
   `REFUSE_AXIOM`, and keep `codeAssoc` as the only built-in `Code`
   refactoring. (b) Require an explicit source annotation.
 - Q-S6-3. RULED 2026-12-10 (USER): (a).
-  (section 8, law L4 composition scope). (a) Compose refactoring steps
+  (section 7, law L4 composition scope). (a) Compose refactoring steps
   (`Path Code` from `codeAssoc` or L5 equivalences) by `compPath` with
   `compPathAssoc` rows, and verify sequential `rewrite` composition through
   the `txlog` chain in the store suite. (b) Add a new rewrite trace type to
@@ -1049,3 +1083,32 @@ in its name. S2 ruled Q-S2-1 to Q-S2-6 and S3 ruled Q-S3-1 and Q-S3-2
   `test/serve/`, S12 R1 static scan block, `CHECKER_FILES` and `CHECKER_HASH`
   untouched. (b) Combine serve and discovery checks into one harness without
   socketpair/NetOps coverage.
+- Q-S13-1. RULED 2026-12-10 (USER): (a).
+  (section 4, domain cell reading and higher cubes). `Q-S4-2 (a)`, `Q-S6-2 (a)`
+  and `Q-S6-3 (a)` cover `Code` as a HIT cell (`codeAssoc`, `codeSquash`),
+  `defs.kind = 'equiv'` user equivalences, and `compPath` / `txlog` sequential
+  rewrites, while no ruling or source fact covers higher cubes for multi-site
+  coherent rewrites. (a) Restate section 4 as built and record higher cubes
+  for multi-site coherent rewrites as a deferred post-v1 item in section 4 and
+  `docs/STATUS.md` Known limits; close the plan in S13. (b) Defer close and
+  add higher-cube multi-site rewrites to v1.
+- Q-S13-2. RULED 2026-12-10 (USER): (a).
+  (section 2 and gate, shipped `src/` R1 static scan gap and S10/S11/S12
+  fail-open scans). 35 shipped `src/` files (`src/main.c`, `src/base/sha256.c`,
+  `src/front/lower.{c,h}`, the front end, and 25 `src/` headers) were outside
+  the earlier R1 scans (`src/front/eval.c:1614` has a comment mentioning
+  `float` inside `CHECKER_FILES`), and the S10/S11/S12 `if rg` scans failed
+  open on exit status 2. (a) Add an S13 R1 static scan block in `test/gate.sh`
+  over all 35 unscanned shipped `src/` files with explicit paths and a
+  gate-side exact-text allowance for the pinned `src/front/eval.c:1614`
+  comment, and change the S10, S11 and S12 `if rg` scans to require exit
+  status 1, keeping `CHECKER_FILES` and `CHECKER_HASH` unchanged. (b) Document
+  the scan exclusions only without adding the S13 scan block.
+- Q-S13-3. RULED 2026-12-10 (USER): (a).
+  (gate and `docs/VALIDATION.md`, host-side harness files outside R1 scans).
+  The 11 pre-S11 test tools, `gen/embed.c` and `probe/sqlite-probe.c` are not
+  shipped in `build/langc` and are not in the R1 scans (`test/rvchecktool.c:739`
+  calls `getenv("GRAFT_RV_TEST_DIR")`). (a) Keep all 13 host-side harness files
+  unscanned (no code edit) and state the exclusion and the
+  `test/rvchecktool.c:739` `getenv` call in `docs/VALIDATION.md`. (b) Refactor
+  `test/rvchecktool.c` and add the 13 host-side files to the R1 scans.

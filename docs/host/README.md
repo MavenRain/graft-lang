@@ -28,7 +28,7 @@ These files are specific to this kit:
 - the target file: `src/wasm.c`
 - the target test file: `test/run-wasm.mjs`
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
-- the docs: `README.md`, `FORMERS.md` and `docs/CAPABILITY.md`
+- the docs: `README.md`, `formers/FORMERS.md` and `docs/host/CAPABILITY.md`
 
 ## Build
 
@@ -112,7 +112,7 @@ each entry with the parameters as free variables. Types and universes erase.
 Proof contents erase, while their trap flags remain. A lambda stays only as the direct function argument of
 `fold`, `unfold`, `map`, `bind`, `filter`, `either` or `option`. The
 lowering puts its body into a loop or a branch. The lowering refuses two
-programs with a HOST-LIMIT code (see `docs/CAPABILITY.md`):
+programs with a HOST-LIMIT code (see `docs/host/CAPABILITY.md`):
 
 - `REFUSE_RUNTIME_CLOSURE`: a function value must exist at run time.
 - `REFUSE_RUNTIME_TREE`: a fold walks a tree that exists only at run time.
